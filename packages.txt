@@ -1,0 +1,5 @@
+ffmpeg
+tesseract-ocr
+tesseract-ocr-ell
+tesseract-ocr-eng
+poppler-utils

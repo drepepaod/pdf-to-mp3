@@ -1,0 +1,39 @@
+# Python artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Generated media, text outputs & temporary files
+*.mp3
+*.wav
+*.zip
+*.txt
+!requirements.txt
+!packages.txt
+tmp/
+temp/
+
+# Secrets & credentials
+.env
+.env.*
+.streamlit/secrets.toml
+secrets.toml
+*credentials*.json
+*service_account*.json
+*.pem
+*.key
+
+# IDE & OS files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
