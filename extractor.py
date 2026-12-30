@@ -71,6 +71,38 @@ def estimate_pdf_needs_ocr(pdf_bytes: bytes, sample_pages: int = 3) -> bool:
         return False
 
 
+def inspect_pdf_stream(
+    stream: io.BufferedIOBase | io.BytesIO,
+    file_size_bytes: int = 0,
+    sample_pages: int = 2,
+) -> tuple[int, bool]:
+    """Inspect a PDF stream in a single pass with minimal RAM usage.
+
+    Returns (page_count, likely_scanned). Avoids duplicating file bytes and
+    skips heavy text sampling for very large PDFs (> 40 MB) during upload UI render.
+    """
+    try:
+        stream.seek(0)
+        reader = PdfReader(stream)
+        total = len(reader.pages)
+        likely_scanned = False
+        if total > 0 and file_size_bytes <= 40 * 1024 * 1024:
+            checked = min(total, sample_pages)
+            for idx in range(checked):
+                page_text = reader.pages[idx].extract_text() or ""
+                if count_useful_chars(page_text) < MIN_USEFUL_CHARS_PER_PAGE:
+                    likely_scanned = True
+                    break
+        del reader
+        return total, likely_scanned
+    finally:
+        try:
+            stream.seek(0)
+        except Exception:
+            pass
+        gc.collect()
+
+
 def extract_from_pdf(
     pdf_bytes: bytes,
     start_page: int | None = None,
