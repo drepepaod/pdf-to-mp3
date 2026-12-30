@@ -1,0 +1,36 @@
+{
+  "name": "PDF & Εικόνα σε Ελληνικό MP3",
+  "short_name": "PDF σε MP3",
+  "description": "Μετατροπή PDF, εικόνων, κάμερας & εγγράφων σε ελληνικό MP3 με OCR και αυτόματη μετάφραση.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#1E2952",
+  "theme_color": "#2563EB",
+  "lang": "el",
+  "icons": [
+    {
+      "src": "/app/static/favicon-64x64.png",
+      "sizes": "64x64",
+      "type": "image/png"
+    },
+    {
+      "src": "/app/static/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    },
+    {
+      "src": "/app/static/icon-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/app/static/icon-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

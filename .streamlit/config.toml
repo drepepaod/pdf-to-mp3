@@ -10,6 +10,7 @@ maxUploadSize = 200
 headless = true
 disconnectedSessionTTL = 300
 websocketPingInterval = 30
+enableStaticServing = true
 
 [browser]
 gatherUsageStats = false
