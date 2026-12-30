@@ -507,8 +507,8 @@ class BackgroundJobManager:
                 job.text_preview = final_text[:12000]
                 job.warnings = combined_warnings
                 completed_snap = JobSnapshot(**job.__dict__)
+                self._persist_meta(completed_snap)
 
-            self._persist_meta(completed_snap)
             self.cleanup_old_jobs()
             gc.collect()
         except Exception as exc:
@@ -521,5 +521,5 @@ class BackgroundJobManager:
                 job.updated_at = now
                 job.finished_at = now
                 failed_snap = JobSnapshot(**job.__dict__)
-            self._persist_meta(failed_snap)
+                self._persist_meta(failed_snap)
             gc.collect()

@@ -749,7 +749,8 @@ def test_app_icons_and_pwa_manifest() -> None:
     assert manifest["display"] == "standalone"
     assert len(manifest["icons"]) >= 4
 
-
-
-
-
+    for bg_name in ("app-bg.jpg", "app-bg.webp"):
+        bg_path = static_dir / bg_name
+        assert bg_path.exists(), f"Missing background image: {bg_path}"
+        with Image.open(bg_path) as bg_im:
+            assert bg_im.width >= 600 and bg_im.height >= 1000

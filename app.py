@@ -94,27 +94,174 @@ def _get_header_icon_data_uri() -> str:
 
 
 def _inject_mobile_css() -> None:
-    """Apply clean, touch-friendly mobile-first styling."""
+    """Apply fixed full-screen background, dark overlay, and glassmorphism mobile-first styling."""
     st.markdown(
         """
         <style>
+        :root {
+            color-scheme: dark;
+        }
+        html, body {
+            background-color: #0B1120;
+            color: #F8FAFC;
+        }
+        body {
+            isolation: isolate;
+        }
+        /* Fixed full-bleed background layer (stays fixed during scroll on desktop & mobile) */
+        body::before {
+            content: "";
+            position: fixed;
+            inset: 0;
+            z-index: -2;
+            pointer-events: none;
+            background-color: #0B1120;
+            background-image: url("./app/static/app-bg.jpg");
+            background-image: image-set(
+                url("./app/static/app-bg.webp") type("image/webp"),
+                url("./app/static/app-bg.jpg") type("image/jpeg")
+            );
+            background-size: cover;
+            background-position: center center;
+            background-repeat: no-repeat;
+            transform: translateZ(0);
+        }
+        /* Subtle dark scrim overlay so content stays crisp and comfortable to read */
+        body::after {
+            content: "";
+            position: fixed;
+            inset: 0;
+            z-index: -1;
+            pointer-events: none;
+            background: linear-gradient(
+                180deg,
+                rgba(7, 11, 26, 0.44) 0%,
+                rgba(10, 16, 36, 0.58) 55%,
+                rgba(7, 12, 28, 0.72) 100%
+            );
+        }
+        .stApp,
+        [data-testid="stAppViewContainer"],
+        [data-testid="stMain"],
+        [data-testid="stBottom"] {
+            background: transparent !important;
+        }
+        [data-testid="stHeader"] {
+            background: rgba(9, 14, 30, 0.30) !important;
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
+        }
+        /* Frosted glass main panel */
         .block-container {
             max-width: 720px;
-            padding-top: 1.25rem;
-            padding-bottom: 3rem;
+            margin: 1rem auto 2.5rem auto;
+            padding: 1.4rem 1.35rem 2.2rem 1.35rem;
+            background: rgba(12, 19, 38, 0.56);
+            backdrop-filter: blur(10px) saturate(135%);
+            -webkit-backdrop-filter: blur(10px) saturate(135%);
+            border: 1px solid rgba(148, 163, 184, 0.28);
+            border-radius: 1.25rem;
+            box-shadow: 0 20px 50px rgba(2, 6, 23, 0.52);
         }
+        @media (max-width: 640px) {
+            .block-container {
+                margin: 0.5rem 0.45rem 2rem 0.45rem;
+                padding: 1.1rem 0.95rem 1.85rem 0.95rem;
+                border-radius: 1rem;
+            }
+        }
+        .stApp,
+        .stApp p,
+        .stApp label,
+        .stApp li,
+        .stApp h1,
+        .stApp h2,
+        .stApp h3,
+        .stApp [data-testid="stMarkdownContainer"] {
+            color: #F8FAFC;
+        }
+        .stApp [data-testid="stCaptionContainer"],
+        .stApp small {
+            color: #CBD5E1;
+        }
+        /* Glassmorphism buttons with strong contrast */
         .stButton > button,
         .stDownloadButton > button {
             min-height: 3.2rem;
             font-size: 1.05rem;
             font-weight: 600;
-            border-radius: 0.75rem;
+            border-radius: 0.85rem;
+            background: rgba(30, 41, 59, 0.78);
+            color: #F8FAFC;
+            border: 1px solid rgba(148, 163, 184, 0.42);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            box-shadow: 0 4px 14px rgba(2, 6, 23, 0.28);
+            transition: background 0.18s ease, border-color 0.18s ease, transform 0.12s ease;
         }
-        div[data-testid="stRadio"] > div {
+        .stButton > button:hover:not(:disabled),
+        .stDownloadButton > button:hover:not(:disabled) {
+            background: rgba(51, 65, 85, 0.88);
+            border-color: rgba(147, 197, 253, 0.7);
+            color: #FFFFFF;
+        }
+        .stButton > button[kind="primary"],
+        .stDownloadButton > button[kind="primary"] {
+            background: linear-gradient(135deg, rgba(37, 99, 235, 0.95) 0%, rgba(29, 78, 216, 0.95) 100%);
+            border: 1px solid rgba(147, 197, 253, 0.55);
+            color: #FFFFFF;
+            box-shadow: 0 8px 22px rgba(37, 99, 235, 0.36);
+        }
+        .stButton > button[kind="primary"]:hover:not(:disabled),
+        .stDownloadButton > button[kind="primary"]:hover:not(:disabled) {
+            background: linear-gradient(135deg, #3B82F6 0%, #2563EB 100%);
+            border-color: #BFDBFE;
+        }
+        .stButton > button:disabled,
+        .stDownloadButton > button:disabled {
+            background: rgba(30, 41, 59, 0.48);
+            color: #94A3B8;
+            border-color: rgba(148, 163, 184, 0.24);
+        }
+        .stButton > button:focus-visible,
+        .stDownloadButton > button:focus-visible {
+            outline: 2px solid #93C5FD;
+            outline-offset: 2px;
+        }
+        /* Glass surfaces for uploader, expanders, alerts, inputs */
+        [data-testid="stFileUploaderDropzone"],
+        [data-testid="stExpander"],
+        [data-testid="stAlert"],
+        [data-testid="stCameraInput"] > div {
+            background: rgba(15, 23, 42, 0.72) !important;
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            border: 1px solid rgba(148, 163, 184, 0.34) !important;
+            border-radius: 0.9rem !important;
+        }
+        [data-testid="stSelectbox"] > div > div,
+        [data-testid="stNumberInput"] > div > div,
+        textarea {
+            background: rgba(15, 23, 42, 0.78) !important;
+            border-color: rgba(148, 163, 184, 0.38) !important;
+            color: #F8FAFC !important;
+            border-radius: 0.7rem !important;
+        }
+        div[data-testid="stRadio"] [role="radiogroup"] {
             gap: 0.6rem;
         }
+        div[data-testid="stRadio"] [role="radiogroup"] label {
+            background: rgba(15, 23, 42, 0.64);
+            border: 1px solid rgba(148, 163, 184, 0.32);
+            border-radius: 0.7rem;
+            padding: 0.35rem 0.75rem;
+        }
         .app-header-card {
-            background: linear-gradient(135deg, #1E2952 0%, #2563EB 100%);
+            background: linear-gradient(135deg, rgba(30, 41, 82, 0.84) 0%, rgba(37, 99, 235, 0.72) 100%);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(147, 197, 253, 0.34);
+            box-shadow: 0 10px 28px rgba(2, 6, 23, 0.35);
             color: #FFFFFF;
             padding: 1.1rem 1.2rem;
             border-radius: 1rem;
@@ -128,7 +275,7 @@ def _inject_mobile_css() -> None:
             height: 64px;
             flex-shrink: 0;
             border-radius: 14px;
-            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
         }
         .app-header-text h1 {
             margin: 0 0 0.3rem 0;
@@ -139,13 +286,29 @@ def _inject_mobile_css() -> None:
         .app-header-text p {
             margin: 0;
             font-size: 0.92rem;
-            opacity: 0.94;
+            opacity: 0.95;
             color: #EFF6FF;
         }
         .phase-caption {
             font-size: 0.95rem;
             font-weight: 600;
             margin-bottom: 0.3rem;
+            color: #F8FAFC;
+        }
+        @media (forced-colors: active) {
+            body::before,
+            body::after {
+                display: none;
+            }
+            .block-container,
+            .app-header-card,
+            .stButton > button,
+            .stDownloadButton > button {
+                background: Canvas !important;
+                color: CanvasText !important;
+                border: 1px solid CanvasText !important;
+                backdrop-filter: none !important;
+            }
         }
         </style>
         """,
