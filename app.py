@@ -153,10 +153,22 @@ def _inject_screen_wake_lock() -> None:
 def _init_session_state() -> None:
     st.session_state.setdefault("last_result", None)
     st.session_state.setdefault("active_job_id", None)
+    st.session_state.setdefault("my_job_ids", [])
     st.session_state.setdefault("autoplayed_jobs", set())
     st.session_state.setdefault("camera_pages", [])
     st.session_state.setdefault("camera_counter", 0)
     st.session_state.setdefault("pdf_meta_cache", {})
+
+
+def _register_my_job(job_id: str | None) -> None:
+    """Record a job token in this user's own session list (never shared with other visitors)."""
+    if not job_id:
+        return
+    my_ids: list[str] = st.session_state["my_job_ids"]
+    if job_id in my_ids:
+        my_ids.remove(job_id)
+    my_ids.insert(0, job_id)
+    del my_ids[10:]
 
 
 def _render_header() -> None:
@@ -220,6 +232,8 @@ def _format_elapsed(seconds: float) -> str:
 
 def _set_active_job(job_id: str | None) -> None:
     st.session_state["active_job_id"] = job_id
+    if job_id:
+        _register_my_job(job_id)
     try:
         if job_id:
             st.query_params["job"] = job_id
@@ -279,14 +293,22 @@ def _render_result_panel(result: dict[str, Any]) -> None:
     else:
         translation_summary = f"Γλώσσα: **{detected_label}** (χωρίς μετάφραση)."
 
+    piper_chunks = int(result.get("piper_chunks", 0))
+    engine_parts: list[str] = []
+    if result["edge_tts_chunks"]:
+        engine_parts.append(f"`edge-tts`: **{result['edge_tts_chunks']}**")
+    if result["gtts_chunks"]:
+        engine_parts.append(f"`gTTS`: **{result['gtts_chunks']}**")
+    if piper_chunks:
+        engine_parts.append(f"`Joy 22 kHz (offline)`: **{piper_chunks}**")
+    engine_summary = ", ".join(engine_parts) if engine_parts else "0"
+
     st.markdown(
         f"- **Εξαγωγή:** {result['processed_pages']} σελίδες/εικόνες "
         f"(κείμενο: {result['native_pages']}, OCR: {result['ocr_pages']})\n"
         f"- **Γλώσσα:** {translation_summary}\n"
         f"- **Χαρακτήρες τελικού κειμένου:** {result['text_char_count']:,}\n"
-        f"- **Μηχανή ήχου:** `edge-tts`: **{result['edge_tts_chunks']}** τμήματα, "
-        f"`gTTS` (fallback): **{result['gtts_chunks']}** τμήματα "
-        f"(σύνολο: {result['total_tts_chunks']})"
+        f"- **Μηχανή ήχου:** {engine_summary} (σύνολο: {result['total_tts_chunks']} τμήματα)"
     )
 
     if result["warnings"]:
@@ -344,6 +366,7 @@ def _snapshot_to_result_dict(snap: JobSnapshot) -> dict[str, Any] | None:
         "total_tts_chunks": snap.total_tts_chunks,
         "edge_tts_chunks": snap.edge_tts_chunks,
         "gtts_chunks": snap.gtts_chunks,
+        "piper_chunks": snap.piper_chunks,
         "warnings": snap.warnings,
         "autoplay_pending": should_autoplay,
     }
@@ -366,8 +389,9 @@ def _render_live_job_monitor(job_id: str) -> None:
         )
         st.progress(snap.progress)
         st.info(
-            "🔒 **Εκτέλεση στο παρασκήνιο ενεργή:** Μπορείς να κλειδώσεις το κινητό ή να αλλάξεις εφαρμογή. "
-            "Η μετατροπή συνεχίζει στον server — μόλις επιστρέψεις σε αυτή τη σελίδα θα βρεις το έτοιμο MP3."
+            "🔒 **Εκτέλεση στο παρασκήνιο ενεργή (ιδιωτική συνεδρία):** Μπορείς να κλειδώσεις το κινητό "
+            "ή να αλλάξεις εφαρμογή. Η μετατροπή συνεχίζει στον server — μόλις επιστρέψεις σε αυτή τη "
+            "σελίδα θα βρεις το έτοιμο MP3 σου."
         )
         return
 
@@ -376,15 +400,18 @@ def _render_live_job_monitor(job_id: str) -> None:
 
 
 def _render_recent_jobs_panel(manager: BackgroundJobManager, active_job_id: str | None) -> None:
-    recent = manager.list_recent_jobs(limit=5)
-    if not recent:
+    """Display ONLY the current user's own jobs (never jobs belonging to other visitors)."""
+    my_job_ids: list[str] = list(st.session_state.get("my_job_ids") or [])
+    my_jobs = manager.list_jobs_by_ids(my_job_ids, limit=5)
+    if not my_jobs:
         return
 
-    with st.expander(f"🕒 Πρόσφατες εργασίες στον server ({len(recent)})", expanded=False):
+    with st.expander(f"🕒 Οι εργασίες μου ({len(my_jobs)})", expanded=False):
         st.caption(
-            "Αν έκλεισες τη σελίδα ή κλείδωσε το κινητό, μπορείς να ξανανοίξεις εδώ την εργασία σου."
+            "Εμφανίζονται αποκλειστικά οι δικές σου εργασίες από αυτή τη συνεδρία "
+            "(διαγράφονται αυτόματα από τον server μετά από 2 ώρες)."
         )
-        for job in recent:
+        for job in my_jobs:
             status_icon = {
                 "queued": "⏳",
                 "running": "⚙️",
@@ -420,7 +447,7 @@ def main() -> None:
 
     manager = _get_job_manager()
 
-    # Reconnect automatically via ?job=<id> (survives mobile sleep, app switch, or page refresh)
+    # Reconnect automatically via private ?job=<token> (survives mobile sleep or tab refresh)
     query_job_id: str | None = None
     try:
         raw_q = st.query_params.get("job")
@@ -429,8 +456,11 @@ def main() -> None:
     except Exception:
         query_job_id = None
 
-    if query_job_id and st.session_state["active_job_id"] != query_job_id:
-        st.session_state["active_job_id"] = query_job_id
+    if query_job_id:
+        if st.session_state["active_job_id"] != query_job_id:
+            st.session_state["active_job_id"] = query_job_id
+        if manager.get_job(query_job_id) is not None:
+            _register_my_job(query_job_id)
 
     active_job_id: str | None = st.session_state.get("active_job_id")
     active_job = manager.get_job(active_job_id) if active_job_id else None
