@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import inspect
+import json
 import time
 from pathlib import Path
 from typing import Any
@@ -367,6 +368,28 @@ def _inject_screen_wake_lock() -> None:
     )
 
 
+def _notify_parent_active_job(job_id: str | None) -> None:
+    """Sync active private job token with the top-level GitHub Pages PWA wrapper when embedded."""
+    if not job_id:
+        return
+    payload = json.dumps({"source": "pdf2mp3", "type": "active_job", "jobId": job_id})
+    components.html(
+        f"""
+        <script>
+        (() => {{
+          try {{
+            if (window.top && window.top !== window) {{
+              window.top.postMessage({payload}, "https://drepepaod.github.io");
+            }}
+          }} catch (e) {{}}
+        }})();
+        </script>
+        """,
+        height=0,
+        width=0,
+    )
+
+
 def _init_session_state() -> None:
     st.session_state.setdefault("last_result", None)
     st.session_state.setdefault("active_job_id", None)
@@ -692,6 +715,8 @@ def main() -> None:
 
     active_job_id: str | None = st.session_state.get("active_job_id")
     active_job = manager.get_job(active_job_id) if active_job_id else None
+    if active_job is not None:
+        _notify_parent_active_job(active_job.job_id)
 
     # Show active running job right at the top so unlocking the phone immediately shows progress
     if active_job is not None and active_job.status in {"queued", "running"}:
