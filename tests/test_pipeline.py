@@ -507,6 +507,19 @@ def test_colab_notebook_valid_json_and_python_syntax() -> None:
         compile("".join(py_lines), "<colab_cell>", "exec")
 
 
+def test_infer_effective_filename_android_quirks() -> None:
+    from extractor import infer_effective_filename
+
+    assert infer_effective_filename("book.pdf") == "book.pdf"
+    assert infer_effective_filename("document_123", "", b"%PDF-1.7\n...") == "document_123.pdf"
+    assert (
+        infer_effective_filename("download", "application/pdf", b"")
+        == "download.pdf"
+    )
+    assert infer_effective_filename("photo", "", b"\xff\xd8\xff\xe0...") == "photo.jpg"
+    assert infer_effective_filename("scan", "", b"\x89PNG\r\n\x1a\n...") == "scan.png"
+
+
 def test_streamlit_app_renders_without_errors() -> None:
     from streamlit.testing.v1 import AppTest
 
@@ -517,7 +530,10 @@ def test_streamlit_app_renders_without_errors() -> None:
     assert len(at.toggle) >= 1
     assert at.toggle[0].value is True  # Auto-translate enabled by default
 
-    # Switch to camera mode and verify clean rerun
+    # Switch to images and camera modes and verify clean reruns
+    at.radio[0].set_value("images").run()
+    assert not at.exception, f"Images mode raised exception: {at.exception}"
+
     at.radio[0].set_value("camera").run()
     assert not at.exception, f"Camera mode raised exception: {at.exception}"
 
@@ -545,4 +561,5 @@ def test_streamlit_app_renders_without_errors() -> None:
     at.run()
     assert not at.exception, f"Result panel raised exception: {at.exception}"
     assert at.session_state["last_result"]["autoplay_pending"] is False
+
 

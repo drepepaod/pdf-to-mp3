@@ -47,6 +47,44 @@ def count_useful_chars(text: str) -> int:
     return sum(1 for ch in text if ch.isalnum())
 
 
+def infer_effective_filename(
+    filename: str,
+    mime_type: str = "",
+    header_bytes: bytes = b"",
+) -> str:
+    """Return filename with a reliable supported extension using name, MIME, and magic bytes.
+
+    Mobile file pickers (especially Android Samsung My Files / Drive / WhatsApp)
+    sometimes omit or alter extensions on PDFs and images.
+    """
+    raw_name = (filename or "document").strip()
+    ext = Path(raw_name).suffix.lower()
+    if ext in ALL_SUPPORTED_EXTENSIONS:
+        return raw_name
+
+    mime = (mime_type or "").lower()
+    if header_bytes.startswith(b"%PDF") or "pdf" in mime:
+        return f"{raw_name}.pdf"
+    if header_bytes.startswith(b"\xff\xd8\xff") or "jpeg" in mime or "jpg" in mime:
+        return f"{raw_name}.jpg"
+    if header_bytes.startswith(b"\x89PNG\r\n\x1a\n") or "png" in mime:
+        return f"{raw_name}.png"
+    if (
+        len(header_bytes) >= 12
+        and header_bytes[:4] == b"RIFF"
+        and header_bytes[8:12] == b"WEBP"
+    ) or "webp" in mime:
+        return f"{raw_name}.webp"
+    if "wordprocessingml" in mime or mime.endswith(".docx"):
+        return f"{raw_name}.docx"
+    if "markdown" in mime:
+        return f"{raw_name}.md"
+    if "text/plain" in mime:
+        return f"{raw_name}.txt"
+
+    return raw_name
+
+
 def get_pdf_page_count(pdf_bytes: bytes) -> int:
     """Return the total page count of a PDF without extracting full text."""
     reader = PdfReader(io.BytesIO(pdf_bytes))

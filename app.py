@@ -11,10 +11,12 @@ import streamlit as st
 
 from cleaner import clean_text
 from extractor import (
+    ALL_SUPPORTED_EXTENSIONS,
     LARGE_SCANNED_PDF_PAGE_WARNING,
     ExtractionResult,
     extract_from_document,
     extract_from_images,
+    infer_effective_filename,
     inspect_pdf_stream,
 )
 from ocr_engine import (
@@ -40,9 +42,6 @@ from tts_engine import (
     generate_greek_audio,
     sanitize_filename,
 )
-
-UPLOAD_TYPES = ["pdf", "docx", "txt", "md", "jpg", "jpeg", "png", "webp"]
-
 
 def _stretch_kwargs(widget_fn: Any) -> dict[str, Any]:
     """Return modern width='stretch' on Streamlit >=1.50 or use_container_width on older versions."""
@@ -159,9 +158,35 @@ def _render_environment_warnings() -> None:
         st.warning(f"⚠️ {ocr_msg} (Το OCR σε εικόνες/σκαναρισμένα PDF ενδέχεται να μην λειτουργήσει.)")
 
 
+def _resolve_upload_filename(upload_obj: Any) -> str:
+    """Resolve effective filename with extension using name, MIME, and first 16 magic bytes."""
+    header = b""
+    try:
+        upload_obj.seek(0)
+        header = upload_obj.read(16) or b""
+    except Exception:
+        pass
+    finally:
+        try:
+            upload_obj.seek(0)
+        except Exception:
+            pass
+    return infer_effective_filename(
+        filename=getattr(upload_obj, "name", "document"),
+        mime_type=getattr(upload_obj, "type", "") or "",
+        header_bytes=header,
+    )
+
+
+def _format_size_mb(size_bytes: int) -> str:
+    if size_bytes >= 1024 * 1024:
+        return f"{size_bytes / (1024 * 1024):.1f} MB"
+    return f"{max(1, size_bytes // 1024)} KB"
+
+
 def _extract_uploaded_items(
     input_mode: str,
-    uploaded_files: list[Any],
+    uploaded_files: list[tuple[str, Any]],
     camera_images: list[tuple[str, bytes]],
     start_page: int | None,
     end_page: int | None,
@@ -181,13 +206,13 @@ def _extract_uploaded_items(
     image_files: list[tuple[str, bytes]] = []
     doc_files: list[tuple[str, bytes]] = []
 
-    for f in uploaded_files:
+    for effective_name, f in uploaded_files:
         raw = f.getvalue()
-        ext = Path(f.name).suffix.lower()
+        ext = Path(effective_name).suffix.lower()
         if ext in SUPPORTED_IMAGE_EXTENSIONS:
-            image_files.append((f.name, raw))
+            image_files.append((effective_name, raw))
         else:
-            doc_files.append((f.name, raw))
+            doc_files.append((effective_name, raw))
 
     # Case A: only images uploaded (processed in exact order)
     if image_files and not doc_files:
@@ -224,7 +249,7 @@ def _extract_uploaded_items(
     ocr_pages = 0
     is_markdown = False
 
-    ordered_items = [(f.name, f.getvalue()) for f in uploaded_files]
+    ordered_items = [(ename, f.getvalue()) for ename, f in uploaded_files]
     total_items = len(ordered_items)
     base_name = sanitize_filename(ordered_items[0][0], fallback="arxeia")
 
@@ -369,96 +394,129 @@ def main() -> None:
     _render_environment_warnings()
 
     # 1. Input source selector (mobile-friendly single column)
+    source_labels = {
+        "doc": "📄 PDF / Έγγραφο",
+        "images": "🖼️ Εικόνες",
+        "camera": "📷 Κάμερα",
+    }
     source_choice = st.radio(
         "Επιλέξτε πηγή εισόδου:",
-        options=["upload", "camera"],
-        format_func=lambda x: "📂 Ανέβασμα αρχείων" if x == "upload" else "📷 Φωτογραφία σελίδας",
+        options=["doc", "images", "camera"],
+        format_func=lambda x: source_labels[x],
         horizontal=True,
         key="input_mode_radio",
     )
 
-    uploaded_files: list[Any] = []
+    uploaded_files: list[tuple[str, Any]] = []
     camera_images: list[tuple[str, bytes]] = []
     start_page: int | None = None
     end_page: int | None = None
 
-    if source_choice == "upload":
-        raw_uploads = st.file_uploader(
-            "Επιλέξτε PDF, Word (.docx), TXT, MD ή εικόνες (JPG, PNG, WEBP)",
-            type=UPLOAD_TYPES,
-            accept_multiple_files=True,
-            help=(
-                "Μπορείτε να ανεβάσετε πολλές εικόνες μαζί — θα διαβαστούν με τη σειρά επιλογής."
-            ),
-        )
-        uploaded_files = list(raw_uploads) if raw_uploads else []
+    if source_choice in {"doc", "images"}:
+        if source_choice == "doc":
+            # Omit browser-side `type=` filter and use single-file picker so Android/Samsung
+            # file managers never silently drop PDFs with generic MIME types.
+            single_upload = st.file_uploader(
+                "Επιλέξτε PDF, Word (.docx), TXT ή MD",
+                type=None,
+                accept_multiple_files=False,
+                key="single_doc_uploader",
+                help="Υποστηρίζονται αρχεία PDF, DOCX, TXT, MD (καθώς και μεμονωμένες εικόνες JPG/PNG/WEBP).",
+            )
+            raw_list = [single_upload] if single_upload is not None else []
+        else:
+            multi_uploads = st.file_uploader(
+                "Επιλέξτε μία ή περισσότερες εικόνες σελίδων (JPG, PNG, WEBP)",
+                type=None,
+                accept_multiple_files=True,
+                key="multi_img_uploader",
+                help="Οι εικόνες διαβάζονται με τη σειρά επιλογής.",
+            )
+            raw_list = list(multi_uploads) if multi_uploads else []
 
-        # Single PDF page range controls + memory-friendly batch warning
-        if len(uploaded_files) == 1 and Path(uploaded_files[0].name).suffix.lower() == ".pdf":
-            pdf_upload = uploaded_files[0]
-            file_size = getattr(pdf_upload, "size", 0) or 0
-            cache_key = f"{pdf_upload.name}:{file_size}"
-            meta_cache: dict[str, tuple[int, bool]] = st.session_state["pdf_meta_cache"]
-
-            if cache_key in meta_cache:
-                page_count, likely_scanned = meta_cache[cache_key]
+        unsupported_names: list[str] = []
+        for f in raw_list:
+            effective_name = _resolve_upload_filename(f)
+            ext = Path(effective_name).suffix.lower()
+            if ext in ALL_SUPPORTED_EXTENSIONS:
+                uploaded_files.append((effective_name, f))
             else:
-                try:
-                    page_count, likely_scanned = inspect_pdf_stream(
-                        pdf_upload,
-                        file_size_bytes=file_size,
-                    )
-                    # Keep cache bounded to the most recent file to save RAM
-                    meta_cache.clear()
-                    meta_cache[cache_key] = (page_count, likely_scanned)
-                except Exception as exc:
-                    st.error(f"Δεν ήταν δυνατή η ανάγνωση του PDF: {exc}")
-                    page_count, likely_scanned = 0, False
+                unsupported_names.append(getattr(f, "name", effective_name))
 
-            if page_count > 1:
-                if likely_scanned and page_count >= LARGE_SCANNED_PDF_PAGE_WARNING:
-                    st.warning(
-                        f"📄 Το PDF έχει **{page_count} σελίδες** και φαίνεται να περιέχει σκαναρισμένες σελίδες. "
-                        "Για σταθερή λειτουργία και εξοικονόμηση μνήμης, προτείνεται επεξεργασία σε μικρότερες "
-                        "παρτίδες (π.χ. 15–25 σελίδες τη φορά) ή χρήση του συνοδευτικού Google Colab notebook."
-                    )
-                elif page_count >= 100:
-                    st.info(
-                        f"📄 Το PDF έχει **{page_count} σελίδες**. Μπορείτε να επιλέξετε συγκεκριμένο εύρος σελίδων "
-                        "ή να ενεργοποιήσετε τον διαχωρισμό σε μέρη (.zip) στις προχωρημένες ρυθμίσεις."
-                    )
+        if unsupported_names:
+            st.error(
+                f"Μη υποστηριζόμενος τύπος αρχείου: {', '.join(unsupported_names)}. "
+                "Επιλέξτε PDF, DOCX, TXT, MD ή εικόνα (JPG, PNG, WEBP)."
+            )
 
-                use_page_range = st.checkbox(
-                    f"Επιλογή εύρους σελίδων (σύνολο: {page_count} σελίδες)",
-                    value=False,
-                    help="Από προεπιλογή επεξεργάζονται όλες οι σελίδες του PDF.",
-                )
-                if use_page_range:
-                    col1, col2 = st.columns(2)
-                    with col1:
-                        start_page = int(
-                            st.number_input(
-                                "Από σελίδα",
-                                min_value=1,
-                                max_value=page_count,
-                                value=1,
-                                step=1,
-                            )
+        if len(uploaded_files) == 1:
+            effective_name, upload_obj = uploaded_files[0]
+            file_size = getattr(upload_obj, "size", 0) or 0
+            st.success(f"✅ Φορτώθηκε: **{upload_obj.name}** ({_format_size_mb(file_size)})")
+
+            # Single PDF page range controls + memory-friendly batch warning
+            if Path(effective_name).suffix.lower() == ".pdf":
+                cache_key = f"{upload_obj.name}:{file_size}"
+                meta_cache: dict[str, tuple[int, bool]] = st.session_state["pdf_meta_cache"]
+
+                if cache_key in meta_cache:
+                    page_count, likely_scanned = meta_cache[cache_key]
+                else:
+                    try:
+                        page_count, likely_scanned = inspect_pdf_stream(
+                            upload_obj,
+                            file_size_bytes=file_size,
                         )
-                    with col2:
-                        end_page = int(
-                            st.number_input(
-                                "Έως σελίδα",
-                                min_value=start_page,
-                                max_value=page_count,
-                                value=min(page_count, start_page + 19),
-                                step=1,
-                            )
+                        meta_cache.clear()
+                        meta_cache[cache_key] = (page_count, likely_scanned)
+                    except Exception as exc:
+                        st.error(f"Δεν ήταν δυνατή η ανάγνωση του PDF: {exc}")
+                        page_count, likely_scanned = 0, False
+
+                if page_count > 1:
+                    if likely_scanned and page_count >= LARGE_SCANNED_PDF_PAGE_WARNING:
+                        st.warning(
+                            f"📄 Το PDF έχει **{page_count} σελίδες** και φαίνεται να περιέχει σκαναρισμένες σελίδες. "
+                            "Για σταθερή λειτουργία και εξοικονόμηση μνήμης, προτείνεται επεξεργασία σε μικρότερες "
+                            "παρτίδες (π.χ. 15–25 σελίδες τη φορά) ή χρήση του συνοδευτικού Google Colab notebook."
                         )
+                    elif page_count >= 100:
+                        st.info(
+                            f"📄 Το PDF έχει **{page_count} σελίδες**. Μπορείτε να επιλέξετε συγκεκριμένο εύρος σελίδων "
+                            "ή να ενεργοποιήσετε τον διαχωρισμό σε μέρη (.zip) στις προχωρημένες ρυθμίσεις."
+                        )
+
+                    use_page_range = st.checkbox(
+                        f"Επιλογή εύρους σελίδων (σύνολο: {page_count} σελίδες)",
+                        value=False,
+                        help="Από προεπιλογή επεξεργάζονται όλες οι σελίδες του PDF.",
+                    )
+                    if use_page_range:
+                        col1, col2 = st.columns(2)
+                        with col1:
+                            start_page = int(
+                                st.number_input(
+                                    "Από σελίδα",
+                                    min_value=1,
+                                    max_value=page_count,
+                                    value=1,
+                                    step=1,
+                                )
+                            )
+                        with col2:
+                            end_page = int(
+                                st.number_input(
+                                    "Έως σελίδα",
+                                    min_value=start_page,
+                                    max_value=page_count,
+                                    value=min(page_count, start_page + 19),
+                                    step=1,
+                                )
+                            )
         elif len(uploaded_files) > 1:
-            st.caption(
-                f"Επιλεγμένα αρχεία ({len(uploaded_files)}): "
-                + ", ".join(f.name for f in uploaded_files[:6])
+            st.success(
+                f"✅ Φορτώθηκαν **{len(uploaded_files)} αρχεία**: "
+                + ", ".join(obj.name for _, obj in uploaded_files[:6])
                 + ("..." if len(uploaded_files) > 6 else "")
             )
     else:
@@ -593,7 +651,7 @@ def main() -> None:
             )
 
     # 4. Primary Action Button
-    has_input = bool(uploaded_files) if source_choice == "upload" else bool(camera_images)
+    has_input = bool(uploaded_files) if source_choice in {"doc", "images"} else bool(camera_images)
 
     convert_clicked = st.button(
         "🎧 Μετατροπή σε Ελληνικό MP3",
