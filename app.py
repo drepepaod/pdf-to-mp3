@@ -13,10 +13,9 @@ from cleaner import clean_text
 from extractor import (
     LARGE_SCANNED_PDF_PAGE_WARNING,
     ExtractionResult,
-    estimate_pdf_needs_ocr,
     extract_from_document,
     extract_from_images,
-    get_pdf_page_count,
+    inspect_pdf_stream,
 )
 from ocr_engine import (
     DEFAULT_OCR_DPI,
@@ -128,6 +127,7 @@ def _init_session_state() -> None:
     st.session_state.setdefault("camera_pages", [])
     st.session_state.setdefault("camera_counter", 0)
     st.session_state.setdefault("last_camera_digest", None)
+    st.session_state.setdefault("pdf_meta_cache", {})
 
 
 def _render_header() -> None:
@@ -145,12 +145,16 @@ def _render_header() -> None:
     )
 
 
+@st.cache_data(show_spinner=False)
+def _get_environment_status() -> tuple[tuple[bool, str], tuple[bool, str]]:
+    return check_ffmpeg_available(), check_ocr_environment()
+
+
 def _render_environment_warnings() -> None:
-    ffmpeg_ok, ffmpeg_msg = check_ffmpeg_available()
+    (ffmpeg_ok, ffmpeg_msg), (ocr_ok, ocr_msg) = _get_environment_status()
     if not ffmpeg_ok:
         st.error(f"⚠️ {ffmpeg_msg}")
 
-    ocr_ok, ocr_msg = check_ocr_environment()
     if not ocr_ok:
         st.warning(f"⚠️ {ocr_msg} (Το OCR σε εικόνες/σκαναρισμένα PDF ενδέχεται να μην λειτουργήσει.)")
 
@@ -391,15 +395,27 @@ def main() -> None:
 
         # Single PDF page range controls + memory-friendly batch warning
         if len(uploaded_files) == 1 and Path(uploaded_files[0].name).suffix.lower() == ".pdf":
-            pdf_bytes = uploaded_files[0].getvalue()
-            try:
-                page_count = get_pdf_page_count(pdf_bytes)
-            except Exception as exc:
-                st.error(f"Δεν ήταν δυνατή η ανάγνωση του PDF: {exc}")
-                page_count = 0
+            pdf_upload = uploaded_files[0]
+            file_size = getattr(pdf_upload, "size", 0) or 0
+            cache_key = f"{pdf_upload.name}:{file_size}"
+            meta_cache: dict[str, tuple[int, bool]] = st.session_state["pdf_meta_cache"]
+
+            if cache_key in meta_cache:
+                page_count, likely_scanned = meta_cache[cache_key]
+            else:
+                try:
+                    page_count, likely_scanned = inspect_pdf_stream(
+                        pdf_upload,
+                        file_size_bytes=file_size,
+                    )
+                    # Keep cache bounded to the most recent file to save RAM
+                    meta_cache.clear()
+                    meta_cache[cache_key] = (page_count, likely_scanned)
+                except Exception as exc:
+                    st.error(f"Δεν ήταν δυνατή η ανάγνωση του PDF: {exc}")
+                    page_count, likely_scanned = 0, False
 
             if page_count > 1:
-                likely_scanned = estimate_pdf_needs_ocr(pdf_bytes)
                 if likely_scanned and page_count >= LARGE_SCANNED_PDF_PAGE_WARNING:
                     st.warning(
                         f"📄 Το PDF έχει **{page_count} σελίδες** και φαίνεται να περιέχει σκαναρισμένες σελίδες. "
