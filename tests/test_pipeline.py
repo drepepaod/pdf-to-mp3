@@ -754,3 +754,21 @@ def test_app_icons_and_pwa_manifest() -> None:
         assert bg_path.exists(), f"Missing background image: {bg_path}"
         with Image.open(bg_path) as bg_im:
             assert bg_im.width >= 600 and bg_im.height >= 1000
+
+    # Verify GitHub Pages standalone PWA shell in docs/
+    docs_dir = REPO_ROOT / "docs"
+    assert (docs_dir / ".nojekyll").exists()
+    assert (docs_dir / "sw.js").exists()
+    index_html = (docs_dir / "index.html").read_text(encoding="utf-8")
+    assert "drepepaod-pdf-to-mp3-app-s4fcb1.streamlit.app" in index_html
+    assert 'rel="manifest"' in index_html
+    assert 'rel="apple-touch-icon"' in index_html
+
+    docs_manifest = json.loads((docs_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert docs_manifest["display"] == "standalone"
+    purposes = {icon.get("purpose") for icon in docs_manifest["icons"]}
+    assert "any" in purposes and "maskable" in purposes
+    for icon_entry in docs_manifest["icons"]:
+        icon_file = docs_dir / icon_entry["src"].lstrip("./")
+        assert icon_file.exists(), f"Missing PWA icon referenced in docs/manifest.json: {icon_file}"
+
