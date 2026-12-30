@@ -1,4 +1,4 @@
-"""Async Greek text-to-speech engine using edge-tts with gTTS fallback and ffmpeg merge."""
+"""Async Greek text-to-speech engine: edge-tts, gTTS fallback, offline Piper Joy (22 kHz) & ffmpeg merge."""
 
 from __future__ import annotations
 
@@ -9,21 +9,33 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Sequence
 
 import edge_tts
+import requests
 from gtts import gTTS
 
 from cleaner import chunk_text
 
 logger = logging.getLogger(__name__)
 
+PIPER_JOY_VOICE_ID = "piper:el_GR-joy-medium"
+_PIPER_JOY_BASE_URL = (
+    "https://huggingface.co/rhasspy/piper-voices/resolve/main/el/el_GR/joy/medium"
+)
+_PIPER_MODEL_DIR = Path(tempfile.gettempdir()) / "pdf2mp3_piper_models"
+_PIPER_LOAD_LOCK = threading.Lock()
+_PIPER_INFER_LOCK = threading.Lock()
+_CACHED_PIPER_VOICE = None
+
 GREEK_VOICES: dict[str, str] = {
-    "el-GR-AthinaNeural": "Αθηνά (Γυναικεία φωνή - Φυσική)",
-    "el-GR-NestorasNeural": "Νέστορας (Ανδρική φωνή - Φυσική)",
+    "el-GR-AthinaNeural": "Αθηνά (Γυναικεία - Φυσική, edge-tts)",
+    "el-GR-NestorasNeural": "Νέστορας (Ανδρική - Φυσική, edge-tts)",
+    PIPER_JOY_VOICE_ID: "Joy (Γυναικεία 22 kHz - Offline, χωρίς όρια)",
 }
 
 DEFAULT_VOICE = "el-GR-AthinaNeural"
@@ -45,6 +57,7 @@ class TTSResult:
     total_chunks: int
     edge_tts_chunks: int
     gtts_chunks: int
+    piper_chunks: int = 0
     part_count: int = 1
     failed_chunks: list[int] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
@@ -68,6 +81,165 @@ def sanitize_filename(name: str, fallback: str = "greek_audio") -> str:
     stem = Path(name).stem if name else fallback
     cleaned = re.sub(r"[^\w\-. \u0370-\u03FF\u1F00-\u1FFF]+", "_", stem).strip(" ._")
     return cleaned[:80] or fallback
+
+
+def _download_file_atomic(url: str, dest: Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = dest.with_suffix(dest.suffix + ".part")
+    with requests.get(url, stream=True, timeout=120) as resp:
+        resp.raise_for_status()
+        with tmp_path.open("wb") as fh:
+            for block in resp.iter_content(chunk_size=1024 * 256):
+                if block:
+                    fh.write(block)
+    tmp_path.replace(dest)
+
+
+def _ensure_piper_joy_model() -> Path:
+    """Ensure the Greek Joy (22 kHz medium) ONNX voice model is present on disk."""
+    # Reuse pre-downloaded path if available in /tmp/piper_joy
+    existing_alt = Path(tempfile.gettempdir()) / "piper_joy" / "el_GR-joy-medium.onnx"
+    if existing_alt.exists() and existing_alt.with_suffix(".onnx.json").exists():
+        return existing_alt
+
+    onnx_path = _PIPER_MODEL_DIR / "el_GR-joy-medium.onnx"
+    cfg_path = _PIPER_MODEL_DIR / "el_GR-joy-medium.onnx.json"
+    with _PIPER_LOAD_LOCK:
+        if not onnx_path.exists() or onnx_path.stat().st_size < 1_000_000:
+            _download_file_atomic(
+                f"{_PIPER_JOY_BASE_URL}/el_GR-joy-medium.onnx",
+                onnx_path,
+            )
+        if not cfg_path.exists() or cfg_path.stat().st_size < 100:
+            _download_file_atomic(
+                f"{_PIPER_JOY_BASE_URL}/el_GR-joy-medium.onnx.json",
+                cfg_path,
+            )
+    return onnx_path
+
+
+def _get_piper_joy_voice():
+    """Load and cache the singleton Piper Joy voice (low RAM footprint)."""
+    global _CACHED_PIPER_VOICE
+    with _PIPER_LOAD_LOCK:
+        if _CACHED_PIPER_VOICE is not None:
+            return _CACHED_PIPER_VOICE
+        try:
+            from piper_tts import PiperVoice
+        except ImportError:
+            from piper import PiperVoice  # type: ignore[no-redef]
+
+        model_path = _ensure_piper_joy_model()
+        _CACHED_PIPER_VOICE = PiperVoice.load(str(model_path))
+        return _CACHED_PIPER_VOICE
+
+
+def _build_piper_synthesis_config(rate_percent: int):
+    """Map UI rate_percent [-50..+50] to Piper SynthesisConfig(length_scale=...)."""
+    try:
+        from piper_tts import SynthesisConfig
+    except ImportError:
+        try:
+            from piper import SynthesisConfig  # type: ignore[no-redef]
+        except ImportError:
+            return None
+
+    clamped = max(-50, min(50, int(rate_percent)))
+    speed_factor = max(0.5, min(1.5, 1.0 + clamped / 100.0))
+    length_scale = round(1.0 / speed_factor, 3)
+    return SynthesisConfig(length_scale=length_scale)
+
+
+def _split_piper_segments(text: str, max_len: int = 350) -> list[str]:
+    """Split text into safe <=350-char sentences so ONNX inference stays fast and O(N)."""
+    cleaned = re.sub(r"(?:https?://|www\.)\S+", " ", text)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    if not cleaned:
+        return [" "]
+
+    segments: list[str] = []
+    for sent in re.split(r"(?<=[.!?;·…])\s+", cleaned):
+        sent = sent.strip()
+        if not sent:
+            continue
+        while len(sent) > max_len:
+            cut = sent.rfind(" ", 0, max_len)
+            if cut < 50:
+                cut = max_len
+            segments.append(sent[:cut].strip())
+            sent = sent[cut:].strip()
+        if sent:
+            segments.append(sent)
+    return segments or [" "]
+
+
+def _synthesize_chunk_piper_sync(
+    text: str,
+    output_path: Path,
+    rate_percent: int = 0,
+) -> None:
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if ffmpeg_bin is None:
+        raise RuntimeError("Δεν βρέθηκε το ffmpeg για την κωδικοποίηση ήχου Joy.")
+
+    voice = _get_piper_joy_voice()
+    syn_cfg = _build_piper_synthesis_config(rate_percent)
+    sample_rate = int(voice.config.sample_rate)
+    segments = _split_piper_segments(text)
+    para_pause_pcm = b"\x00\x00" * int(sample_rate * 0.35)
+
+    cmd = [
+        ffmpeg_bin,
+        "-y",
+        "-f",
+        "s16le",
+        "-ar",
+        str(sample_rate),
+        "-ac",
+        "1",
+        "-i",
+        "pipe:0",
+        "-c:a",
+        "libmp3lame",
+        "-ar",
+        "24000",
+        "-ac",
+        "1",
+        "-b:a",
+        "96k",
+        str(output_path),
+    ]
+
+    with _PIPER_INFER_LOCK:
+        with subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+            assert proc.stdin is not None
+            try:
+                for seg in segments:
+                    iterator = (
+                        voice.synthesize(seg, syn_config=syn_cfg)
+                        if syn_cfg is not None
+                        else voice.synthesize(seg)
+                    )
+                    for audio_chunk in iterator:
+                        proc.stdin.write(audio_chunk.audio_int16_bytes)
+                proc.stdin.write(para_pause_pcm)
+            finally:
+                proc.stdin.close()
+
+            stderr_bytes = proc.stderr.read() if proc.stderr else b""
+            ret = proc.wait()
+
+    if ret != 0 or not output_path.exists() or output_path.stat().st_size == 0:
+        err_tail = stderr_bytes.decode("utf-8", errors="replace")[-400:]
+        raise RuntimeError(f"Αποτυχία Piper Joy TTS (ffmpeg {ret}): {err_tail}")
+
+
+async def _synthesize_chunk_piper(
+    text: str,
+    output_path: Path,
+    rate_percent: int = 0,
+) -> None:
+    await asyncio.to_thread(_synthesize_chunk_piper_sync, text, output_path, rate_percent)
 
 
 async def _synthesize_chunk_edge(
@@ -105,8 +277,26 @@ async def _synthesize_chunk_with_fallback(
     max_retries: int = 3,
     base_backoff: float = 1.0,
     skip_edge: bool = False,
+    skip_gtts: bool = False,
 ) -> tuple[int, Path, str, str | None]:
-    """Synthesize a single chunk with edge-tts retries before falling back to gTTS."""
+    """Synthesize a single chunk using selected voice with automatic fallbacks."""
+    # Direct offline Joy (22 kHz) voice path
+    if voice == PIPER_JOY_VOICE_ID:
+        try:
+            await _synthesize_chunk_piper(text, output_path, rate_percent=rate_percent)
+            return chunk_index, output_path, "piper-joy", None
+        except Exception as piper_exc:
+            logger.warning("Piper Joy failed on chunk %d: %s; trying gTTS.", chunk_index + 1, piper_exc)
+            if output_path.exists():
+                output_path.unlink(missing_ok=True)
+            await _synthesize_chunk_gtts(text, output_path, slow=(rate_percent <= -25))
+            return (
+                chunk_index,
+                output_path,
+                "gTTS",
+                f"Το τμήμα {chunk_index + 1} δημιουργήθηκε με gTTS (αποτυχία Joy: {piper_exc}).",
+            )
+
     rate_str = format_rate(rate_percent)
     edge_error: Exception | None = None
 
@@ -129,36 +319,48 @@ async def _synthesize_chunk_with_fallback(
                 if attempt + 1 < max_retries:
                     await asyncio.sleep(base_backoff * (2**attempt))
 
-    # Fallback to gTTS (lang="el")
+    # Fallback 1: gTTS (lang="el")
     gtts_error: Exception | None = None
-    slow_mode = rate_percent <= -25
-    for attempt in range(2):
-        try:
-            await _synthesize_chunk_gtts(text, output_path, slow=slow_mode)
-            warning = None
-            if not skip_edge:
-                warning = (
-                    f"Το τμήμα {chunk_index + 1} δημιουργήθηκε με εναλλακτική μηχανή gTTS "
-                    f"(το edge-tts απέτυχε: {edge_error})."
+    if not skip_gtts:
+        slow_mode = rate_percent <= -25
+        for attempt in range(2):
+            try:
+                await _synthesize_chunk_gtts(text, output_path, slow=slow_mode)
+                warning = None
+                if not skip_edge:
+                    warning = (
+                        f"Το τμήμα {chunk_index + 1} δημιουργήθηκε με εναλλακτική μηχανή gTTS "
+                        f"(το edge-tts απέτυχε: {edge_error})."
+                    )
+                return chunk_index, output_path, "gTTS", warning
+            except Exception as exc:
+                gtts_error = exc
+                logger.warning(
+                    "gTTS fallback failed on chunk %d (attempt %d/2): %s",
+                    chunk_index + 1,
+                    attempt + 1,
+                    exc,
                 )
-            return chunk_index, output_path, "gTTS", warning
-        except Exception as exc:
-            gtts_error = exc
-            logger.warning(
-                "gTTS fallback failed on chunk %d (attempt %d/2): %s",
-                chunk_index + 1,
-                attempt + 1,
-                exc,
-            )
-            if output_path.exists():
-                output_path.unlink(missing_ok=True)
-            if attempt == 0:
-                await asyncio.sleep(base_backoff)
+                if output_path.exists():
+                    output_path.unlink(missing_ok=True)
+                if attempt == 0:
+                    await asyncio.sleep(base_backoff)
 
-    raise RuntimeError(
-        f"Αποτυχία σύνθεσης ήχου στο τμήμα {chunk_index + 1} "
-        f"(edge-tts: {edge_error} | gTTS: {gtts_error})."
-    )
+    # Fallback 2: offline Piper Joy (22 kHz) — zero rate limits!
+    try:
+        await _synthesize_chunk_piper(text, output_path, rate_percent=rate_percent)
+        warning = None
+        if not skip_gtts:
+            warning = (
+                f"Το τμήμα {chunk_index + 1} ολοκληρώθηκε με την offline φωνή Joy (22 kHz) "
+                f"επειδή τόσο το edge-tts όσο και το gTTS παρουσίασαν όριο/σφάλμα."
+            )
+        return chunk_index, output_path, "piper-joy", warning
+    except Exception as piper_exc:
+        raise RuntimeError(
+            f"Αποτυχία σύνθεσης ήχου στο τμήμα {chunk_index + 1} "
+            f"(edge-tts: {edge_error} | gTTS: {gtts_error} | Joy: {piper_exc})."
+        ) from piper_exc
 
 
 def merge_mp3_files(
@@ -240,23 +442,29 @@ async def _synthesize_all_chunks_async(
     max_retries: int,
     base_backoff: float,
     progress_callback: ProgressCallback | None = None,
-) -> tuple[list[Path], int, int, list[int], list[str]]:
-    semaphore = asyncio.Semaphore(max(1, min(5, int(max_concurrency))))
+) -> tuple[list[Path], int, int, int, list[int], list[str]]:
+    effective_conc = 1 if voice == PIPER_JOY_VOICE_ID else max(1, min(5, int(max_concurrency)))
+    semaphore = asyncio.Semaphore(effective_conc)
     total = len(chunks)
     completed = 0
     results: dict[int, tuple[Path, str]] = {}
     failed_chunks: list[int] = []
     warnings: list[str] = []
     consecutive_edge_failures = 0
+    consecutive_gtts_failures = 0
     edge_circuit_open = False
-    circuit_warned = False
+    gtts_circuit_open = False
+    edge_circuit_warned = False
+    gtts_circuit_warned = False
 
     async def worker(idx: int, chunk_content: str) -> None:
-        nonlocal completed, consecutive_edge_failures, edge_circuit_open, circuit_warned
+        nonlocal completed, consecutive_edge_failures, consecutive_gtts_failures
+        nonlocal edge_circuit_open, gtts_circuit_open, edge_circuit_warned, gtts_circuit_warned
         chunk_path = work_dir / f"chunk_{idx:05d}.mp3"
         async with semaphore:
             try:
                 use_skip_edge = edge_circuit_open
+                use_skip_gtts = gtts_circuit_open
                 _, out_path, engine, warn = await _synthesize_chunk_with_fallback(
                     chunk_index=idx,
                     text=chunk_content,
@@ -266,20 +474,34 @@ async def _synthesize_all_chunks_async(
                     max_retries=max_retries,
                     base_backoff=base_backoff,
                     skip_edge=use_skip_edge,
+                    skip_gtts=use_skip_gtts,
                 )
                 results[idx] = (out_path, engine)
-                if engine == "edge-tts":
-                    consecutive_edge_failures = 0
-                elif not use_skip_edge:
-                    consecutive_edge_failures += 1
-                    if consecutive_edge_failures >= 3:
-                        edge_circuit_open = True
-                        if not circuit_warned:
-                            circuit_warned = True
-                            warnings.append(
-                                "Το edge-tts παρουσίασε συνεχόμενες απορρίψεις (πιθανό όριο IP/δικτύου)· "
-                                "τα υπόλοιπα τμήματα ολοκληρώθηκαν αυτόματα με gTTS (Ελληνικά)."
-                            )
+                if voice != PIPER_JOY_VOICE_ID:
+                    if engine == "edge-tts":
+                        consecutive_edge_failures = 0
+                    elif not use_skip_edge:
+                        consecutive_edge_failures += 1
+                        if consecutive_edge_failures >= 3:
+                            edge_circuit_open = True
+                            if not edge_circuit_warned:
+                                edge_circuit_warned = True
+                                warnings.append(
+                                    "Το edge-tts παρουσίασε συνεχόμενες απορρίψεις (όριο IP/δικτύου)· "
+                                    "έγινε αυτόματη εναλλαγή σε εναλλακτική μηχανή ήχου."
+                                )
+                    if engine == "gTTS":
+                        consecutive_gtts_failures = 0
+                    elif engine == "piper-joy" and not use_skip_gtts:
+                        consecutive_gtts_failures += 1
+                        if consecutive_gtts_failures >= 2:
+                            gtts_circuit_open = True
+                            if not gtts_circuit_warned:
+                                gtts_circuit_warned = True
+                                warnings.append(
+                                    "Και το gTTS παρουσίασε όριο αιτημάτων· τα υπόλοιπα τμήματα "
+                                    "ολοκληρώθηκαν με την offline ελληνική φωνή Joy (22 kHz)."
+                                )
                 if warn and len(warnings) < 10:
                     warnings.append(warn)
             except Exception as exc:
@@ -300,17 +522,20 @@ async def _synthesize_all_chunks_async(
     ordered_paths: list[Path] = []
     edge_count = 0
     gtts_count = 0
+    piper_count = 0
     for idx in range(total):
         if idx in results:
             path, engine = results[idx]
             ordered_paths.append(path)
             if engine == "edge-tts":
                 edge_count += 1
-            else:
+            elif engine == "gTTS":
                 gtts_count += 1
+            else:
+                piper_count += 1
 
     failed_chunks.sort()
-    return ordered_paths, edge_count, gtts_count, failed_chunks, warnings
+    return ordered_paths, edge_count, gtts_count, piper_count, failed_chunks, warnings
 
 
 def _run_coroutine_safely(coro):
@@ -337,7 +562,7 @@ def generate_greek_audio(
     chunks_per_part: int = DEFAULT_CHUNKS_PER_PART,
     progress_callback: ProgressCallback | None = None,
 ) -> TTSResult:
-    """Chunk Greek text, synthesize concurrently with edge-tts + gTTS fallback, and merge via ffmpeg."""
+    """Chunk Greek text, synthesize with edge-tts / gTTS / offline Piper Joy, and merge via ffmpeg."""
     cleaned_text = text.strip()
     if not cleaned_text:
         raise ValueError("Δεν υπάρχει κείμενο για μετατροπή σε ήχο.")
@@ -352,7 +577,7 @@ def generate_greek_audio(
 
     with tempfile.TemporaryDirectory(prefix="pdf2mp3_tts_") as tmp_dir_str:
         work_dir = Path(tmp_dir_str)
-        ordered_paths, edge_count, gtts_count, failed_chunks, warnings = (
+        ordered_paths, edge_count, gtts_count, piper_count, failed_chunks, warnings = (
             _run_coroutine_safely(
                 _synthesize_all_chunks_async(
                     chunks=chunks,
@@ -406,6 +631,7 @@ def generate_greek_audio(
                 total_chunks=len(chunks),
                 edge_tts_chunks=edge_count,
                 gtts_chunks=gtts_count,
+                piper_chunks=piper_count,
                 part_count=len(part_entries),
                 failed_chunks=failed_chunks,
                 warnings=warnings,
@@ -431,6 +657,7 @@ def generate_greek_audio(
             total_chunks=len(chunks),
             edge_tts_chunks=edge_count,
             gtts_chunks=gtts_count,
+            piper_chunks=piper_count,
             part_count=1,
             failed_chunks=failed_chunks,
             warnings=warnings,

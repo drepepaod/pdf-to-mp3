@@ -9,14 +9,14 @@ from __future__ import annotations
 
 import gc
 import json
+import secrets
 import shutil
 import tempfile
 import threading
 import time
-import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Sequence
 
 from cleaner import clean_text
 from extractor import ExtractionResult, extract_from_document, extract_from_images
@@ -25,7 +25,7 @@ from translator import translate_to_greek
 from tts_engine import generate_greek_audio, sanitize_filename
 
 JOB_TTL_SECONDS = 2 * 60 * 60  # 2 hours
-MAX_STORED_JOBS = 5
+MAX_STORED_JOBS = 10
 
 
 @dataclass
@@ -82,6 +82,7 @@ class JobSnapshot:
     total_tts_chunks: int = 0
     edge_tts_chunks: int = 0
     gtts_chunks: int = 0
+    piper_chunks: int = 0
     text_char_count: int = 0
     text_preview: str = ""
     warnings: list[str] = field(default_factory=list)
@@ -230,6 +231,7 @@ class BackgroundJobManager:
             "total_tts_chunks": snap.total_tts_chunks,
             "edge_tts_chunks": snap.edge_tts_chunks,
             "gtts_chunks": snap.gtts_chunks,
+            "piper_chunks": snap.piper_chunks,
             "text_char_count": snap.text_char_count,
             "text_preview": snap.text_preview,
             "warnings": snap.warnings,
@@ -286,6 +288,7 @@ class BackgroundJobManager:
                     total_tts_chunks=int(data.get("total_tts_chunks", 0)),
                     edge_tts_chunks=int(data.get("edge_tts_chunks", 0)),
                     gtts_chunks=int(data.get("gtts_chunks", 0)),
+                    piper_chunks=int(data.get("piper_chunks", 0)),
                     text_char_count=int(data.get("text_char_count", 0)),
                     text_preview=data.get("text_preview", ""),
                     warnings=list(data.get("warnings") or []),
@@ -321,9 +324,9 @@ class BackgroundJobManager:
             shutil.rmtree(self._base_dir / jid, ignore_errors=True)
 
     def submit(self, request: JobRequest) -> str:
-        """Start a new background conversion job and return its short job_id."""
+        """Start a new background conversion job and return an unguessable secret job token."""
         self.cleanup_old_jobs()
-        job_id = uuid.uuid4().hex[:10]
+        job_id = secrets.token_urlsafe(16)
         first_name = request.items[0][0] if request.items else "eggrafo"
         title = sanitize_filename(first_name, fallback="eggrafo")
 
@@ -341,7 +344,7 @@ class BackgroundJobManager:
         worker = threading.Thread(
             target=self._run_job,
             args=(job_id, request),
-            name=f"pdf2mp3-{job_id}",
+            name=f"pdf2mp3-{job_id[:8]}",
             daemon=True,
         )
         worker.start()
@@ -355,6 +358,20 @@ class BackgroundJobManager:
             if job is None:
                 return None
             return JobSnapshot(**job.__dict__)
+
+    def list_jobs_by_ids(self, job_ids: Sequence[str], limit: int = 5) -> list[JobSnapshot]:
+        """Return snapshots strictly for the caller's own job IDs (per-user privacy isolation)."""
+        if not job_ids:
+            return []
+        unique_ids = set(job_ids)
+        with self._lock:
+            matched = [
+                JobSnapshot(**job.__dict__)
+                for jid, job in self._jobs.items()
+                if jid in unique_ids
+            ]
+        matched.sort(key=lambda x: x.created_at, reverse=True)
+        return matched[:limit]
 
     def list_recent_jobs(self, limit: int = 5) -> list[JobSnapshot]:
         with self._lock:
@@ -485,6 +502,7 @@ class BackgroundJobManager:
                 job.total_tts_chunks = tts_res.total_chunks
                 job.edge_tts_chunks = tts_res.edge_tts_chunks
                 job.gtts_chunks = tts_res.gtts_chunks
+                job.piper_chunks = tts_res.piper_chunks
                 job.text_char_count = len(final_text)
                 job.text_preview = final_text[:12000]
                 job.warnings = combined_warnings

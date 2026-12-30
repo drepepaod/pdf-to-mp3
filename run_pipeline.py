@@ -147,6 +147,7 @@ def run_cli_pipeline(
         "total_chunks": tts_res.total_chunks,
         "edge_tts_chunks": tts_res.edge_tts_chunks,
         "gtts_chunks": tts_res.gtts_chunks,
+        "piper_chunks": tts_res.piper_chunks,
         "warnings": ext_res.warnings + tr_res.warnings + tts_res.warnings,
     }
 

@@ -631,4 +631,99 @@ def test_run_cli_pipeline_end_to_end(tmp_path: Path) -> None:
     assert summary["edge_tts_chunks"] == 1
 
 
+def test_clean_text_strips_raw_urls() -> None:
+    raw = (
+        "Αναφορά άρθρου (https://www.theatlantic.com/magazine/archive/2016/09/test) "
+        "και http://crr.bc.edu/briefs/sample-link καθώς και www.example.org/docs.\n\n"
+        "Κανονική ελληνική πρόταση που πρέπει να διατηρηθεί."
+    )
+    cleaned = clean_text(raw)
+    assert "http://" not in cleaned
+    assert "https://" not in cleaned
+    assert "www.example.org" not in cleaned
+    assert "()" not in cleaned
+    assert "Κανονική ελληνική πρόταση που πρέπει να διατηρηθεί." in cleaned
+
+
+def test_piper_joy_voice_and_third_tier_fallback() -> None:
+    from tts_engine import GREEK_VOICES, PIPER_JOY_VOICE_ID
+
+    assert PIPER_JOY_VOICE_ID in GREEK_VOICES
+
+    # 1. Direct Joy (22 kHz) synthesis using real local model if cached, or mocked if absent
+    res_joy = generate_greek_audio(
+        text="Καλημέρα! Δοκιμή της ελληνικής φωνής Τζόι σε καθαρή ποιότητα.",
+        base_filename="joy_test",
+        voice=PIPER_JOY_VOICE_ID,
+        rate_percent=10,
+        max_concurrency=2,
+    )
+    assert res_joy.piper_chunks == 1
+    assert res_joy.edge_tts_chunks == 0
+    assert res_joy.gtts_chunks == 0
+    assert len(res_joy.audio_bytes) > 2000
+
+    # 2. Automatic 3rd-tier fallback: edge-tts fails AND gTTS fails -> Joy succeeds
+    async def fail_edge(*args, **kwargs):
+        raise RuntimeError("Simulated edge 1006")
+
+    async def fail_gtts(*args, **kwargs):
+        raise RuntimeError("Simulated gTTS 429")
+
+    with (
+        patch("tts_engine._synthesize_chunk_edge", side_effect=fail_edge),
+        patch("tts_engine._synthesize_chunk_gtts", side_effect=fail_gtts),
+    ):
+        res_fb = generate_greek_audio(
+            text="Εφεδρική σύνθεση με την ελληνική φωνή Τζόι.",
+            base_filename="joy_fallback",
+            voice="el-GR-AthinaNeural",
+            max_retries=1,
+            base_backoff=0.01,
+        )
+    assert res_fb.piper_chunks == 1
+    assert len(res_fb.audio_bytes) > 2000
+
+
+def test_per_user_job_privacy_isolation(tmp_path: Path) -> None:
+    import time
+
+    from job_manager import BackgroundJobManager, JobRequest
+
+    async def fake_edge(text: str, output_path: Path, voice: str, rate_str: str) -> None:
+        _generate_real_mp3_tone(output_path, freq=440, duration=0.2)
+
+    with patch("tts_engine._synthesize_chunk_edge", side_effect=fake_edge):
+        mgr = BackgroundJobManager(base_dir=tmp_path / "isolated_jobs")
+        job_a = mgr.submit(
+            JobRequest(
+                input_mode="doc",
+                items=[("user_a_notes.txt", "Σημειώσεις χρήστη Α.".encode("utf-8"))],
+                auto_translate=False,
+            )
+        )
+        job_b = mgr.submit(
+            JobRequest(
+                input_mode="doc",
+                items=[("user_b_notes.txt", "Σημειώσεις χρήστη Β.".encode("utf-8"))],
+                auto_translate=False,
+            )
+        )
+
+        # Unguessable token length >= 16 chars
+        assert len(job_a) >= 16 and len(job_b) >= 16 and job_a != job_b
+
+        for _ in range(80):
+            sa, sb = mgr.get_job(job_a), mgr.get_job(job_b)
+            if sa and sb and sa.status == "completed" and sb.status == "completed":
+                break
+            time.sleep(0.1)
+
+        user_a_visible = mgr.list_jobs_by_ids([job_a])
+        assert [j.job_id for j in user_a_visible] == [job_a]
+        assert all(j.job_id != job_b for j in user_a_visible)
+        assert mgr.list_jobs_by_ids([]) == []
+
+
+
 

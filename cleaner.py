@@ -28,6 +28,8 @@ _DECORATIVE_LINE_RE = re.compile(r"^\s*[-=_*~•·.…+|\\/#]{3,}\s*$")
 _TOC_DOTS_RE = re.compile(r"\.{4,}\s*\d*\s*$")
 _REPEATED_SYMBOLS_RE = re.compile(r"([=_*~•|#@\\])\1{2,}")
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]")
+_RAW_URL_RE = re.compile(r"(?:https?://|www\.)[^\s<>\"'\)\]]+", re.IGNORECASE)
+_EMPTY_BRACKETS_RE = re.compile(r"\(\s*\)|\[\s*\]")
 
 # Sentence-ending punctuation including Greek question mark (;) and ano teleia (·)
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?;·…])\s+")
@@ -134,7 +136,9 @@ def clean_text(text: str, strip_markdown: bool = False) -> str:
         if _PAGE_NUMBER_LINE_RE.match(stripped):
             continue
         line_no_toc = _TOC_DOTS_RE.sub("", stripped)
-        line_no_syms = _REPEATED_SYMBOLS_RE.sub(" ", line_no_toc).strip()
+        line_no_urls = _RAW_URL_RE.sub(" ", line_no_toc)
+        line_no_urls = _EMPTY_BRACKETS_RE.sub("", line_no_urls)
+        line_no_syms = _REPEATED_SYMBOLS_RE.sub(" ", line_no_urls).strip()
         if line_no_syms:
             filtered_lines.append(line_no_syms)
 
