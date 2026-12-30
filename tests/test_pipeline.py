@@ -563,3 +563,72 @@ def test_streamlit_app_renders_without_errors() -> None:
     assert at.session_state["last_result"]["autoplay_pending"] is False
 
 
+def test_background_job_manager_and_disk_recovery(tmp_path: Path) -> None:
+    import time
+
+    from job_manager import BackgroundJobManager, JobRequest
+
+    async def fake_edge(text: str, output_path: Path, voice: str, rate_str: str) -> None:
+        _generate_real_mp3_tone(output_path, freq=440, duration=0.25)
+
+    with patch("tts_engine._synthesize_chunk_edge", side_effect=fake_edge):
+        manager = BackgroundJobManager(base_dir=tmp_path / "jobs")
+        greek_doc = "Καλημέρα! Αυτό είναι ένα δοκιμαστικό κείμενο για εκτέλεση στο παρασκήνιο."
+        job_id = manager.submit(
+            JobRequest(
+                input_mode="doc",
+                items=[("notes_el.txt", greek_doc.encode("utf-8"))],
+                auto_translate=True,
+                max_concurrency=2,
+            )
+        )
+
+        # Wait for background daemon thread to finish
+        snap = None
+        for _ in range(100):
+            snap = manager.get_job(job_id)
+            if snap and snap.status in {"completed", "failed"}:
+                break
+            time.sleep(0.1)
+
+        assert snap is not None
+        assert snap.status == "completed", f"Background job failed: {snap.error}"
+        assert snap.output_path is not None and snap.output_path.exists()
+        assert snap.text_path is not None and snap.text_path.exists()
+        assert snap.was_translated is False
+
+        # Simulate process/page reconnect: new manager reloads completed job from disk
+        reloaded_manager = BackgroundJobManager(base_dir=tmp_path / "jobs")
+        reloaded = reloaded_manager.get_job(job_id)
+        assert reloaded is not None
+        assert reloaded.status == "completed"
+        assert reloaded.output_filename.endswith(".mp3")
+        assert len(reloaded_manager.list_recent_jobs()) == 1
+
+
+def test_run_cli_pipeline_end_to_end(tmp_path: Path) -> None:
+    from run_pipeline import run_cli_pipeline
+
+    sample_txt = tmp_path / "greek_sample.txt"
+    sample_txt.write_text(
+        "Η αυτόματη ροή μετατρέπει ελληνικά κείμενα σε καθαρό αρχείο MP3.",
+        encoding="utf-8",
+    )
+
+    async def fake_edge(text: str, output_path: Path, voice: str, rate_str: str) -> None:
+        _generate_real_mp3_tone(output_path, freq=500, duration=0.25)
+
+    with patch("tts_engine._synthesize_chunk_edge", side_effect=fake_edge):
+        summary = run_cli_pipeline(
+            input_paths=[sample_txt],
+            output_dir=tmp_path / "out",
+            auto_translate=True,
+        )
+
+    assert Path(str(summary["audio_path"])).exists()
+    assert Path(str(summary["text_path"])).exists()
+    assert summary["detected_language"] == "el"
+    assert summary["edge_tts_chunks"] == 1
+
+
+

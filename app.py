@@ -1,36 +1,37 @@
-"""Mobile-first Greek Streamlit app: PDF / Image / Camera / DOCX / TXT / MD -> Greek MP3."""
+"""Mobile-first Greek Streamlit app: PDF / Image / Camera / DOCX / TXT / MD -> Greek MP3.
+
+Conversions run in server-side background threads via BackgroundJobManager so locking
+your phone screen or switching apps never interrupts processing. Reopening the tab
+automatically reconnects via the ?job=<id> URL parameter or the Recent Jobs panel.
+"""
 
 from __future__ import annotations
 
-import gc
 import inspect
+import time
 from pathlib import Path
 from typing import Any
 
 import streamlit as st
+import streamlit.components.v1 as components
 
-from cleaner import clean_text
 from extractor import (
     ALL_SUPPORTED_EXTENSIONS,
     LARGE_SCANNED_PDF_PAGE_WARNING,
-    ExtractionResult,
-    extract_from_document,
-    extract_from_images,
     infer_effective_filename,
     inspect_pdf_stream,
 )
+from job_manager import BackgroundJobManager, JobRequest, JobSnapshot
 from ocr_engine import (
     DEFAULT_OCR_DPI,
     DEFAULT_OCR_LANG,
     OCR_LANGUAGES,
-    SUPPORTED_IMAGE_EXTENSIONS,
     check_ocr_environment,
 )
 from translator import (
     LANGUAGE_NAMES_EL,
     PROVIDER_LABELS,
     get_available_providers,
-    translate_to_greek,
 )
 from tts_engine import (
     DEFAULT_CHUNKS_PER_PART,
@@ -39,9 +40,8 @@ from tts_engine import (
     DEFAULT_VOICE,
     GREEK_VOICES,
     check_ffmpeg_available,
-    generate_greek_audio,
-    sanitize_filename,
 )
+
 
 def _stretch_kwargs(widget_fn: Any) -> dict[str, Any]:
     """Return modern width='stretch' on Streamlit >=1.50 or use_container_width on older versions."""
@@ -70,6 +70,17 @@ def _safe_secrets() -> dict[str, Any]:
         return {}
 
 
+@st.cache_resource
+def _get_job_manager() -> BackgroundJobManager:
+    """Process-wide singleton surviving browser disconnects and phone sleep."""
+    return BackgroundJobManager()
+
+
+@st.cache_data(show_spinner=False)
+def _get_environment_status() -> tuple[tuple[bool, str], tuple[bool, str]]:
+    return check_ffmpeg_available(), check_ocr_environment()
+
+
 def _inject_mobile_css() -> None:
     """Apply clean, touch-friendly mobile-first styling."""
     st.markdown(
@@ -80,7 +91,6 @@ def _inject_mobile_css() -> None:
             padding-top: 1.25rem;
             padding-bottom: 3rem;
         }
-        /* Larger touch targets for mobile buttons */
         .stButton > button,
         .stDownloadButton > button {
             min-height: 3.2rem;
@@ -111,9 +121,9 @@ def _inject_mobile_css() -> None:
             color: #EFF6FF;
         }
         .phase-caption {
-            font-size: 0.92rem;
+            font-size: 0.95rem;
             font-weight: 600;
-            margin-bottom: 0.25rem;
+            margin-bottom: 0.3rem;
         }
         </style>
         """,
@@ -121,11 +131,31 @@ def _inject_mobile_css() -> None:
     )
 
 
+def _inject_screen_wake_lock() -> None:
+    """Best-effort Screen Wake Lock while a job is actively running in foreground."""
+    components.html(
+        """
+        <script>
+        (async () => {
+          try {
+            if ('wakeLock' in navigator && document.visibilityState === 'visible') {
+              await navigator.wakeLock.request('screen');
+            }
+          } catch (e) {}
+        })();
+        </script>
+        """,
+        height=0,
+        width=0,
+    )
+
+
 def _init_session_state() -> None:
     st.session_state.setdefault("last_result", None)
+    st.session_state.setdefault("active_job_id", None)
+    st.session_state.setdefault("autoplayed_jobs", set())
     st.session_state.setdefault("camera_pages", [])
     st.session_state.setdefault("camera_counter", 0)
-    st.session_state.setdefault("last_camera_digest", None)
     st.session_state.setdefault("pdf_meta_cache", {})
 
 
@@ -136,17 +166,13 @@ def _render_header() -> None:
             <h1>🎧 Κείμενο &amp; Εικόνα σε Ελληνικό MP3</h1>
             <p>
                 PDF, φωτογραφίες βιβλίου, κάμερα κινητού, Word ή κείμενο
-                &rarr; OCR &rarr; Καθαρισμός &rarr; Αυτόματη μετάφραση στα ελληνικά &rarr; Ήχος MP3
+                &rarr; OCR &rarr; Καθαρισμός &rarr; Μετάφραση στα ελληνικά &rarr; Ήχος MP3
+                (τρέχει στο παρασκήνιο!)
             </p>
         </div>
         """,
         unsafe_allow_html=True,
     )
-
-
-@st.cache_data(show_spinner=False)
-def _get_environment_status() -> tuple[tuple[bool, str], tuple[bool, str]]:
-    return check_ffmpeg_available(), check_ocr_environment()
 
 
 def _render_environment_warnings() -> None:
@@ -184,112 +210,23 @@ def _format_size_mb(size_bytes: int) -> str:
     return f"{max(1, size_bytes // 1024)} KB"
 
 
-def _extract_uploaded_items(
-    input_mode: str,
-    uploaded_files: list[tuple[str, Any]],
-    camera_images: list[tuple[str, bytes]],
-    start_page: int | None,
-    end_page: int | None,
-    ocr_lang: str,
-    ocr_dpi: int,
-    progress_callback: Any,
-) -> tuple[ExtractionResult, str]:
-    """Run Phase 1 (Extraction / OCR) across either file uploads or camera captures."""
-    if input_mode == "camera":
-        result = extract_from_images(
-            camera_images,
-            ocr_lang=ocr_lang,
-            progress_callback=progress_callback,
-        )
-        return result, "fotografia_selidas"
+def _format_elapsed(seconds: float) -> str:
+    secs = max(0, int(seconds))
+    mins, rem = divmod(secs, 60)
+    if mins > 0:
+        return f"{mins}λ {rem:02d}δ"
+    return f"{rem}δ"
 
-    image_files: list[tuple[str, bytes]] = []
-    doc_files: list[tuple[str, bytes]] = []
 
-    for effective_name, f in uploaded_files:
-        raw = f.getvalue()
-        ext = Path(effective_name).suffix.lower()
-        if ext in SUPPORTED_IMAGE_EXTENSIONS:
-            image_files.append((effective_name, raw))
-        else:
-            doc_files.append((effective_name, raw))
-
-    # Case A: only images uploaded (processed in exact order)
-    if image_files and not doc_files:
-        base_name = sanitize_filename(image_files[0][0], fallback="eikones")
-        result = extract_from_images(
-            image_files,
-            ocr_lang=ocr_lang,
-            progress_callback=progress_callback,
-        )
-        return result, base_name
-
-    # Case B: single document uploaded (supports PDF page range)
-    if len(doc_files) == 1 and not image_files:
-        filename, raw = doc_files[0]
-        base_name = sanitize_filename(filename, fallback="eggrafo")
-        result = extract_from_document(
-            filename=filename,
-            file_bytes=raw,
-            start_page=start_page,
-            end_page=end_page,
-            ocr_lang=ocr_lang,
-            ocr_dpi=ocr_dpi,
-            enable_ocr=True,
-            progress_callback=progress_callback,
-        )
-        return result, base_name
-
-    # Case C: multiple documents or mixed documents + images, processed in upload order
-    all_texts: list[str] = []
-    all_warnings: list[str] = []
-    total_pages = 0
-    processed_pages = 0
-    native_pages = 0
-    ocr_pages = 0
-    is_markdown = False
-
-    ordered_items = [(ename, f.getvalue()) for ename, f in uploaded_files]
-    total_items = len(ordered_items)
-    base_name = sanitize_filename(ordered_items[0][0], fallback="arxeia")
-
-    for idx, (fname, raw) in enumerate(ordered_items, start=1):
-        def _item_cb(cur: int, tot: int, msg: str, _idx: int = idx) -> None:
-            frac = ((_idx - 1) + (cur / max(1, tot))) / max(1, total_items)
-            progress_callback(int(frac * 100), 100, f"[{_idx}/{total_items}] {msg}")
-
-        item_res = extract_from_document(
-            filename=fname,
-            file_bytes=raw,
-            start_page=start_page if len(doc_files) == 1 and Path(fname).suffix.lower() == ".pdf" else None,
-            end_page=end_page if len(doc_files) == 1 and Path(fname).suffix.lower() == ".pdf" else None,
-            ocr_lang=ocr_lang,
-            ocr_dpi=ocr_dpi,
-            enable_ocr=True,
-            progress_callback=_item_cb,
-        )
-        if item_res.text.strip():
-            all_texts.append(item_res.text.strip())
-        all_warnings.extend(item_res.warnings)
-        total_pages += item_res.total_pages
-        processed_pages += item_res.processed_pages
-        native_pages += item_res.native_pages
-        ocr_pages += item_res.ocr_pages
-        is_markdown = is_markdown or item_res.is_markdown
-        gc.collect()
-
-    return (
-        ExtractionResult(
-            text="\n\n".join(all_texts),
-            total_pages=total_pages,
-            processed_pages=processed_pages,
-            native_pages=native_pages,
-            ocr_pages=ocr_pages,
-            is_markdown=is_markdown,
-            warnings=all_warnings,
-        ),
-        base_name,
-    )
+def _set_active_job(job_id: str | None) -> None:
+    st.session_state["active_job_id"] = job_id
+    try:
+        if job_id:
+            st.query_params["job"] = job_id
+        elif "job" in st.query_params:
+            del st.query_params["job"]
+    except Exception:
+        pass
 
 
 def _render_result_panel(result: dict[str, Any]) -> None:
@@ -299,7 +236,6 @@ def _render_result_panel(result: dict[str, Any]) -> None:
 
     autoplay_now = bool(result.get("autoplay_pending", False))
     if autoplay_now:
-        # Only auto-play immediately after generation; don't restart on download clicks
         result["autoplay_pending"] = False
 
     if not result["is_zip"]:
@@ -318,20 +254,19 @@ def _render_result_panel(result: dict[str, Any]) -> None:
         file_name=result["output_filename"],
         mime=result["mime_type"],
         type="primary",
-        key="download_audio_btn",
+        key=f"download_audio_btn_{result.get('job_id', 'session')}",
         **_stretch_kwargs(st.download_button),
     )
 
     st.download_button(
         label="📄 Λήψη ελληνικού κειμένου (.txt)",
-        data=result["final_text"].encode("utf-8"),
+        data=result["final_text_bytes"],
         file_name=result["text_filename"],
         mime="text/plain; charset=utf-8",
-        key="download_text_btn",
+        key=f"download_text_btn_{result.get('job_id', 'session')}",
         **_stretch_kwargs(st.download_button),
     )
 
-    # Clear summary of pipeline stages & TTS engines
     detected_code = result["detected_language"]
     detected_label = LANGUAGE_NAMES_EL.get(detected_code, detected_code)
     if result["was_translated"]:
@@ -348,7 +283,7 @@ def _render_result_panel(result: dict[str, Any]) -> None:
         f"- **Εξαγωγή:** {result['processed_pages']} σελίδες/εικόνες "
         f"(κείμενο: {result['native_pages']}, OCR: {result['ocr_pages']})\n"
         f"- **Γλώσσα:** {translation_summary}\n"
-        f"- **Χαρακτήρες τελικού κειμένου:** {len(result['final_text']):,}\n"
+        f"- **Χαρακτήρες τελικού κειμένου:** {result['text_char_count']:,}\n"
         f"- **Μηχανή ήχου:** `edge-tts`: **{result['edge_tts_chunks']}** τμήματα, "
         f"`gTTS` (fallback): **{result['gtts_chunks']}** τμήματα "
         f"(σύνολο: {result['total_tts_chunks']})"
@@ -360,25 +295,115 @@ def _render_result_panel(result: dict[str, Any]) -> None:
                 st.warning(warn)
 
     with st.expander("👁️ Προεπισκόπηση τελικού ελληνικού κειμένου", expanded=False):
-        preview = result["final_text"]
-        if len(preview) > 12000:
+        preview = result["text_preview"]
+        if result["text_char_count"] > len(preview):
             st.caption(
-                f"Εμφανίζονται οι πρώτοι 12.000 από τους {len(preview):,} χαρακτήρες. "
-                "Κατεβάστε το αρχείο .txt για το πλήρες κείμενο."
+                f"Εμφανίζονται οι πρώτοι {len(preview):,} από τους {result['text_char_count']:,} "
+                "χαρακτήρες. Κατεβάστε το αρχείο .txt για το πλήρες κείμενο."
             )
-            st.text_area(
-                "Ελληνικό κείμενο",
-                value=preview[:12000],
-                height=260,
-                label_visibility="collapsed",
+        st.text_area(
+            "Ελληνικό κείμενο",
+            value=preview,
+            height=260,
+            label_visibility="collapsed",
+        )
+
+
+def _snapshot_to_result_dict(snap: JobSnapshot) -> dict[str, Any] | None:
+    if snap.status != "completed" or not snap.output_path or not snap.output_path.exists():
+        return None
+
+    audio_bytes = snap.output_path.read_bytes()
+    if snap.text_path and snap.text_path.exists():
+        text_bytes = snap.text_path.read_bytes()
+    else:
+        text_bytes = snap.text_preview.encode("utf-8")
+
+    autoplayed: set[str] = st.session_state["autoplayed_jobs"]
+    should_autoplay = snap.job_id not in autoplayed
+    if should_autoplay:
+        autoplayed.add(snap.job_id)
+
+    return {
+        "job_id": snap.job_id,
+        "audio_bytes": audio_bytes,
+        "is_zip": snap.is_zip,
+        "output_filename": snap.output_filename,
+        "mime_type": snap.mime_type,
+        "part_count": snap.part_count,
+        "final_text_bytes": text_bytes,
+        "text_preview": snap.text_preview,
+        "text_char_count": snap.text_char_count,
+        "text_filename": snap.text_filename,
+        "processed_pages": snap.processed_pages,
+        "native_pages": snap.native_pages,
+        "ocr_pages": snap.ocr_pages,
+        "detected_language": snap.detected_language,
+        "was_translated": snap.was_translated,
+        "translation_provider": snap.translation_provider,
+        "total_tts_chunks": snap.total_tts_chunks,
+        "edge_tts_chunks": snap.edge_tts_chunks,
+        "gtts_chunks": snap.gtts_chunks,
+        "warnings": snap.warnings,
+        "autoplay_pending": should_autoplay,
+    }
+
+
+@st.fragment(run_every=2)
+def _render_live_job_monitor(job_id: str) -> None:
+    """Poll background job progress every 2s without resetting the rest of the page."""
+    manager = _get_job_manager()
+    snap = manager.get_job(job_id)
+    if snap is None:
+        st.warning("Η εργασία δεν βρέθηκε ή έληξε από τη μνήμη του server.")
+        return
+
+    if snap.status in {"queued", "running"}:
+        elapsed = _format_elapsed(time.time() - snap.created_at)
+        st.markdown(
+            f"<div class='phase-caption'>⏳ {snap.phase_label} ({snap.progress}% • {elapsed})</div>",
+            unsafe_allow_html=True,
+        )
+        st.progress(snap.progress)
+        st.info(
+            "🔒 **Εκτέλεση στο παρασκήνιο ενεργή:** Μπορείς να κλειδώσεις το κινητό ή να αλλάξεις εφαρμογή. "
+            "Η μετατροπή συνεχίζει στον server — μόλις επιστρέψεις σε αυτή τη σελίδα θα βρεις το έτοιμο MP3."
+        )
+        return
+
+    # Job transitioned to completed or failed -> trigger full rerun to show player/downloads
+    st.rerun()
+
+
+def _render_recent_jobs_panel(manager: BackgroundJobManager, active_job_id: str | None) -> None:
+    recent = manager.list_recent_jobs(limit=5)
+    if not recent:
+        return
+
+    with st.expander(f"🕒 Πρόσφατες εργασίες στον server ({len(recent)})", expanded=False):
+        st.caption(
+            "Αν έκλεισες τη σελίδα ή κλείδωσε το κινητό, μπορείς να ξανανοίξεις εδώ την εργασία σου."
+        )
+        for job in recent:
+            status_icon = {
+                "queued": "⏳",
+                "running": "⚙️",
+                "completed": "✅",
+                "failed": "❌",
+            }.get(job.status, "•")
+            elapsed = _format_elapsed(
+                (job.finished_at or time.time()) - job.created_at
             )
-        else:
-            st.text_area(
-                "Ελληνικό κείμενο",
-                value=preview,
-                height=260,
-                label_visibility="collapsed",
-            )
+            label = f"{status_icon} {job.title} — {job.progress}% ({elapsed})"
+            is_current = job.job_id == active_job_id
+            if st.button(
+                f"{'📌 ' if is_current else ''}{label}",
+                key=f"open_recent_job_{job.job_id}",
+                disabled=is_current,
+                **_stretch_kwargs(st.button),
+            ):
+                _set_active_job(job.job_id)
+                st.rerun()
 
 
 def main() -> None:
@@ -392,6 +417,34 @@ def main() -> None:
     _inject_mobile_css()
     _render_header()
     _render_environment_warnings()
+
+    manager = _get_job_manager()
+
+    # Reconnect automatically via ?job=<id> (survives mobile sleep, app switch, or page refresh)
+    query_job_id: str | None = None
+    try:
+        raw_q = st.query_params.get("job")
+        if isinstance(raw_q, str) and raw_q.strip():
+            query_job_id = raw_q.strip()
+    except Exception:
+        query_job_id = None
+
+    if query_job_id and st.session_state["active_job_id"] != query_job_id:
+        st.session_state["active_job_id"] = query_job_id
+
+    active_job_id: str | None = st.session_state.get("active_job_id")
+    active_job = manager.get_job(active_job_id) if active_job_id else None
+
+    # Show active running job right at the top so unlocking the phone immediately shows progress
+    if active_job is not None and active_job.status in {"queued", "running"}:
+        _inject_screen_wake_lock()
+        _render_live_job_monitor(active_job.job_id)
+        _render_recent_jobs_panel(manager, active_job_id)
+        return
+
+    # Show failed banner if active job failed
+    if active_job is not None and active_job.status == "failed":
+        st.error(f"❌ Προέκυψε σφάλμα κατά την επεξεργασία: {active_job.error}")
 
     # 1. Input source selector (mobile-friendly single column)
     source_labels = {
@@ -414,8 +467,6 @@ def main() -> None:
 
     if source_choice in {"doc", "images"}:
         if source_choice == "doc":
-            # Omit browser-side `type=` filter and use single-file picker so Android/Samsung
-            # file managers never silently drop PDFs with generic MIME types.
             single_upload = st.file_uploader(
                 "Επιλέξτε PDF, Word (.docx), TXT ή MD",
                 type=None,
@@ -454,7 +505,6 @@ def main() -> None:
             file_size = getattr(upload_obj, "size", 0) or 0
             st.success(f"✅ Φορτώθηκε: **{upload_obj.name}** ({_format_size_mb(file_size)})")
 
-            # Single PDF page range controls + memory-friendly batch warning
             if Path(effective_name).suffix.lower() == ".pdf":
                 cache_key = f"{upload_obj.name}:{file_size}"
                 meta_cache: dict[str, tuple[int, bool]] = st.session_state["pdf_meta_cache"]
@@ -558,7 +608,7 @@ def main() -> None:
             if not camera_images or camera_images[-1][1] != cam_bytes:
                 camera_images.append((f"selida_{len(camera_images) + 1:02d}.jpg", cam_bytes))
 
-    # 2. Core user-friendly settings (always visible in single column)
+    # 2. Core user-friendly settings
     st.markdown("### 🎛️ Βασικές ρυθμίσεις")
 
     auto_translate = st.toggle(
@@ -583,7 +633,7 @@ def main() -> None:
         format="%+d%%",
     )
 
-    # 3. Advanced settings inside expander so mobile screen stays clean
+    # 3. Advanced settings inside expander
     secrets_map = _safe_secrets()
     available_providers = get_available_providers(secrets_map)
 
@@ -650,7 +700,7 @@ def main() -> None:
                 step=1,
             )
 
-    # 4. Primary Action Button
+    # 4. Launch Background Job Button
     has_input = bool(uploaded_files) if source_choice in {"doc", "images"} else bool(camera_images)
 
     convert_clicked = st.button(
@@ -665,130 +715,49 @@ def main() -> None:
         st.caption("⬆️ Επιλέξτε αρχείο ή φωτογραφίστε μια σελίδα για να ξεκινήσετε.")
 
     if convert_clicked and has_input:
-        phase_status = st.empty()
-        progress_bar = st.progress(0)
+        if source_choice == "camera":
+            items_payload = list(camera_images)
+        else:
+            items_payload = [(ename, obj.getvalue()) for ename, obj in uploaded_files]
 
-        def _update_phase(overall_pct: float, label: str) -> None:
-            clamped = max(0, min(100, int(overall_pct)))
-            progress_bar.progress(clamped)
-            phase_status.markdown(f"<div class='phase-caption'>{label}</div>", unsafe_allow_html=True)
+        job_req = JobRequest(
+            input_mode=source_choice,
+            items=items_payload,
+            start_page=start_page,
+            end_page=end_page,
+            ocr_lang=ocr_lang,
+            ocr_dpi=ocr_dpi,
+            auto_translate=auto_translate,
+            translation_provider=translation_provider,
+            voice=selected_voice,
+            rate_percent=rate_percent,
+            tts_chunk_size=tts_chunk_size,
+            max_concurrency=max_concurrency,
+            split_into_parts=(output_mode == "zip"),
+            chunks_per_part=chunks_per_part,
+            secrets=secrets_map,
+        )
+        new_job_id = manager.submit(job_req)
+        _set_active_job(new_job_id)
+        st.rerun()
 
-        try:
-            # PHASE 1: Extraction / OCR (0% -> 25%)
-            _update_phase(2, "1/4 • Εξαγωγή κειμένου / OCR...")
+    # 5. Completed job / persistent session_state result panel
+    result_to_show: dict[str, Any] | None = None
+    if active_job is not None and active_job.status == "completed":
+        result_to_show = _snapshot_to_result_dict(active_job)
+    elif st.session_state.get("last_result"):
+        # Backwards compatibility for direct session_state results
+        legacy = st.session_state["last_result"]
+        if "final_text_bytes" not in legacy and "final_text" in legacy:
+            legacy["final_text_bytes"] = legacy["final_text"].encode("utf-8")
+            legacy["text_preview"] = legacy["final_text"][:12000]
+            legacy["text_char_count"] = len(legacy["final_text"])
+        result_to_show = legacy
 
-            def _extract_progress(done: int, total: int, msg: str) -> None:
-                ratio = done / max(1, total)
-                _update_phase(2 + ratio * 23, f"1/4 • {msg}")
+    if result_to_show:
+        _render_result_panel(result_to_show)
 
-            extraction_res, base_name = _extract_uploaded_items(
-                input_mode=source_choice,
-                uploaded_files=uploaded_files,
-                camera_images=camera_images,
-                start_page=start_page,
-                end_page=end_page,
-                ocr_lang=ocr_lang,
-                ocr_dpi=ocr_dpi,
-                progress_callback=_extract_progress,
-            )
-
-            if not extraction_res.text.strip():
-                progress_bar.empty()
-                phase_status.empty()
-                st.error(
-                    "Δεν εντοπίστηκε αναγνώσιμο κείμενο στο αρχείο ή τη φωτογραφία. "
-                    "Δοκιμάστε πιο καθαρή εικόνα ή διαφορετική γλώσσα OCR."
-                )
-                return
-
-            # PHASE 2: Cleaning (25% -> 35%)
-            _update_phase(28, "2/4 • Καθαρισμός ακαδημαϊκού κειμένου...")
-            cleaned_text = clean_text(
-                extraction_res.text,
-                strip_markdown=extraction_res.is_markdown,
-            )
-            if not cleaned_text.strip():
-                progress_bar.empty()
-                phase_status.empty()
-                st.error("Μετά τον καθαρισμό δεν απέμεινε αναγνώσιμο κείμενο.")
-                return
-            _update_phase(35, "2/4 • Ο καθαρισμός ολοκληρώθηκε.")
-
-            # PHASE 3: Language detection & Translation (35% -> 60%)
-            _update_phase(36, "3/4 • Εντοπισμός γλώσσας & μετάφραση στα ελληνικά...")
-
-            def _translate_progress(done: int, total: int, msg: str) -> None:
-                ratio = done / max(1, total)
-                _update_phase(36 + ratio * 24, f"3/4 • {msg}")
-
-            translation_res = translate_to_greek(
-                text=cleaned_text,
-                enabled=auto_translate,
-                provider=translation_provider,
-                chunk_size=min(3500, max(1500, tts_chunk_size)),
-                secrets=secrets_map,
-                progress_callback=_translate_progress,
-            )
-
-            final_text = clean_text(translation_res.text)
-            _update_phase(60, "3/4 • Ετοιμασία ελληνικού κειμένου ολοκληρώθηκε.")
-
-            # PHASE 4: Greek TTS & ffmpeg merge (60% -> 100%)
-            _update_phase(62, "4/4 • Δημιουργία ελληνικού ήχου (MP3)...")
-
-            def _tts_progress(done: int, total: int, msg: str) -> None:
-                ratio = done / max(1, total)
-                _update_phase(62 + ratio * 36, f"4/4 • {msg}")
-
-            tts_res = generate_greek_audio(
-                text=final_text,
-                base_filename=base_name,
-                voice=selected_voice,
-                rate_percent=rate_percent,
-                chunk_size=tts_chunk_size,
-                max_concurrency=max_concurrency,
-                split_into_parts=(output_mode == "zip"),
-                chunks_per_part=chunks_per_part,
-                progress_callback=_tts_progress,
-            )
-
-            _update_phase(100, "✅ Ολοκληρώθηκε επιτυχώς!")
-
-            combined_warnings = (
-                list(extraction_res.warnings)
-                + list(translation_res.warnings)
-                + list(tts_res.warnings)
-            )
-
-            st.session_state["last_result"] = {
-                "audio_bytes": tts_res.audio_bytes,
-                "is_zip": tts_res.is_zip,
-                "output_filename": tts_res.output_filename,
-                "mime_type": tts_res.mime_type,
-                "part_count": tts_res.part_count,
-                "final_text": final_text,
-                "text_filename": f"{sanitize_filename(base_name)}_el.txt",
-                "processed_pages": extraction_res.processed_pages,
-                "native_pages": extraction_res.native_pages,
-                "ocr_pages": extraction_res.ocr_pages,
-                "detected_language": translation_res.detected_language,
-                "was_translated": translation_res.was_translated,
-                "translation_provider": translation_res.provider,
-                "total_tts_chunks": tts_res.total_chunks,
-                "edge_tts_chunks": tts_res.edge_tts_chunks,
-                "gtts_chunks": tts_res.gtts_chunks,
-                "warnings": combined_warnings,
-                "autoplay_pending": True,
-            }
-            gc.collect()
-        except Exception as exc:
-            progress_bar.empty()
-            phase_status.empty()
-            st.error(f"❌ Προέκυψε σφάλμα κατά την επεξεργασία: {exc}")
-
-    # 5. Persistent result section (survives download clicks & tab/widget reruns)
-    if st.session_state.get("last_result"):
-        _render_result_panel(st.session_state["last_result"])
+    _render_recent_jobs_panel(manager, active_job_id)
 
 
 if __name__ == "__main__":
