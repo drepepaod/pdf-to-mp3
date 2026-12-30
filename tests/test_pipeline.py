@@ -725,5 +725,31 @@ def test_per_user_job_privacy_isolation(tmp_path: Path) -> None:
         assert mgr.list_jobs_by_ids([]) == []
 
 
+def test_app_icons_and_pwa_manifest() -> None:
+    static_dir = REPO_ROOT / "static"
+    expected_pngs = {
+        "app-icon.png": (512, 512),
+        "icon-512x512.png": (512, 512),
+        "icon-192x192.png": (192, 192),
+        "apple-touch-icon.png": (180, 180),
+        "favicon-64x64.png": (64, 64),
+        "favicon-32x32.png": (32, 32),
+    }
+    for fname, dims in expected_pngs.items():
+        path = static_dir / fname
+        assert path.exists(), f"Missing icon: {path}"
+        with Image.open(path) as im:
+            assert im.size == dims
+            assert im.mode == "RGBA"
+            # Corner pixel must be transparent (no white margin)
+            assert im.getpixel((0, 0))[3] == 0
+
+    assert (static_dir / "favicon.ico").exists()
+    manifest = json.loads((static_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["display"] == "standalone"
+    assert len(manifest["icons"]) >= 4
+
+
+
 
 

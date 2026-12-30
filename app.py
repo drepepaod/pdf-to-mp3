@@ -7,6 +7,7 @@ automatically reconnects via the ?job=<id> URL parameter or the Recent Jobs pane
 
 from __future__ import annotations
 
+import base64
 import inspect
 import time
 from pathlib import Path
@@ -14,6 +15,9 @@ from typing import Any
 
 import streamlit as st
 import streamlit.components.v1 as components
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+APP_ICON_PATH = STATIC_DIR / "icon-192x192.png"
 
 from extractor import (
     ALL_SUPPORTED_EXTENSIONS,
@@ -81,6 +85,14 @@ def _get_environment_status() -> tuple[tuple[bool, str], tuple[bool, str]]:
     return check_ffmpeg_available(), check_ocr_environment()
 
 
+@st.cache_data(show_spinner=False)
+def _get_header_icon_data_uri() -> str:
+    if not APP_ICON_PATH.exists():
+        return ""
+    encoded = base64.b64encode(APP_ICON_PATH.read_bytes()).decode("ascii")
+    return f"data:image/png;base64,{encoded}"
+
+
 def _inject_mobile_css() -> None:
     """Apply clean, touch-friendly mobile-first styling."""
     st.markdown(
@@ -102,21 +114,31 @@ def _inject_mobile_css() -> None:
             gap: 0.6rem;
         }
         .app-header-card {
-            background: linear-gradient(135deg, #1E3A8A 0%, #2563EB 100%);
+            background: linear-gradient(135deg, #1E2952 0%, #2563EB 100%);
             color: #FFFFFF;
-            padding: 1.15rem 1.25rem;
+            padding: 1.1rem 1.2rem;
             border-radius: 1rem;
             margin-bottom: 1.1rem;
+            display: flex;
+            align-items: center;
+            gap: 0.95rem;
         }
-        .app-header-card h1 {
-            margin: 0 0 0.35rem 0;
-            font-size: 1.45rem;
+        .app-header-icon {
+            width: 64px;
+            height: 64px;
+            flex-shrink: 0;
+            border-radius: 14px;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+        }
+        .app-header-text h1 {
+            margin: 0 0 0.3rem 0;
+            font-size: 1.35rem;
             line-height: 1.25;
             color: #FFFFFF;
         }
-        .app-header-card p {
+        .app-header-text p {
             margin: 0;
-            font-size: 0.95rem;
+            font-size: 0.92rem;
             opacity: 0.94;
             color: #EFF6FF;
         }
@@ -128,6 +150,38 @@ def _inject_mobile_css() -> None:
         </style>
         """,
         unsafe_allow_html=True,
+    )
+
+
+def _inject_pwa_head_links() -> None:
+    """Inject PWA manifest, apple-touch-icon, and favicon links into document head."""
+    components.html(
+        """
+        <script>
+        (() => {
+          try {
+            const doc = window.parent.document;
+            if (!doc || !doc.head || doc.head.querySelector('[data-pdf2mp3-pwa="1"]')) return;
+            const addTag = (tag, attrs) => {
+              const el = doc.createElement(tag);
+              el.setAttribute('data-pdf2mp3-pwa', '1');
+              for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+              doc.head.appendChild(el);
+            };
+            addTag('link', { rel: 'manifest', href: '/app/static/manifest.json' });
+            addTag('link', { rel: 'apple-touch-icon', sizes: '180x180', href: '/app/static/apple-touch-icon.png' });
+            addTag('link', { rel: 'icon', type: 'image/png', sizes: '32x32', href: '/app/static/favicon-32x32.png' });
+            addTag('link', { rel: 'icon', type: 'image/png', sizes: '64x64', href: '/app/static/favicon-64x64.png' });
+            addTag('link', { rel: 'shortcut icon', href: '/app/static/favicon.ico' });
+            addTag('meta', { name: 'theme-color', content: '#2563EB' });
+            addTag('meta', { name: 'apple-mobile-web-app-capable', content: 'yes' });
+            addTag('meta', { name: 'apple-mobile-web-app-title', content: 'PDF σε MP3' });
+          } catch (e) {}
+        })();
+        </script>
+        """,
+        height=0,
+        width=0,
     )
 
 
@@ -172,15 +226,24 @@ def _register_my_job(job_id: str | None) -> None:
 
 
 def _render_header() -> None:
+    icon_uri = _get_header_icon_data_uri()
+    icon_html = (
+        f'<img src="{icon_uri}" alt="PDF σε MP3" class="app-header-icon" />'
+        if icon_uri
+        else ""
+    )
     st.markdown(
-        """
+        f"""
         <div class="app-header-card">
-            <h1>🎧 Κείμενο &amp; Εικόνα σε Ελληνικό MP3</h1>
-            <p>
-                PDF, φωτογραφίες βιβλίου, κάμερα κινητού, Word ή κείμενο
-                &rarr; OCR &rarr; Καθαρισμός &rarr; Μετάφραση στα ελληνικά &rarr; Ήχος MP3
-                (τρέχει στο παρασκήνιο!)
-            </p>
+            {icon_html}
+            <div class="app-header-text">
+                <h1>Κείμενο &amp; Εικόνα σε Ελληνικό MP3</h1>
+                <p>
+                    PDF, φωτογραφίες βιβλίου, κάμερα κινητού, Word ή κείμενο
+                    &rarr; OCR &rarr; Καθαρισμός &rarr; Μετάφραση στα ελληνικά &rarr; Ήχος MP3
+                    (τρέχει στο παρασκήνιο!)
+                </p>
+            </div>
         </div>
         """,
         unsafe_allow_html=True,
@@ -434,14 +497,16 @@ def _render_recent_jobs_panel(manager: BackgroundJobManager, active_job_id: str 
 
 
 def main() -> None:
+    page_icon: str = str(APP_ICON_PATH) if APP_ICON_PATH.exists() else "🎧"
     st.set_page_config(
         page_title="PDF & Εικόνα σε Ελληνικό MP3",
-        page_icon="🎧",
+        page_icon=page_icon,
         layout="centered",
         initial_sidebar_state="collapsed",
     )
     _init_session_state()
     _inject_mobile_css()
+    _inject_pwa_head_links()
     _render_header()
     _render_environment_warnings()
 
