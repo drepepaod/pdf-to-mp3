@@ -104,28 +104,30 @@ async def _synthesize_chunk_with_fallback(
     rate_percent: int,
     max_retries: int = 3,
     base_backoff: float = 1.0,
+    skip_edge: bool = False,
 ) -> tuple[int, Path, str, str | None]:
     """Synthesize a single chunk with edge-tts retries before falling back to gTTS."""
     rate_str = format_rate(rate_percent)
     edge_error: Exception | None = None
 
-    for attempt in range(max(1, int(max_retries))):
-        try:
-            await _synthesize_chunk_edge(text, output_path, voice=voice, rate_str=rate_str)
-            return chunk_index, output_path, "edge-tts", None
-        except Exception as exc:
-            edge_error = exc
-            logger.warning(
-                "edge-tts failed on chunk %d (attempt %d/%d): %s",
-                chunk_index + 1,
-                attempt + 1,
-                max_retries,
-                exc,
-            )
-            if output_path.exists():
-                output_path.unlink(missing_ok=True)
-            if attempt + 1 < max_retries:
-                await asyncio.sleep(base_backoff * (2**attempt))
+    if not skip_edge:
+        for attempt in range(max(1, int(max_retries))):
+            try:
+                await _synthesize_chunk_edge(text, output_path, voice=voice, rate_str=rate_str)
+                return chunk_index, output_path, "edge-tts", None
+            except Exception as exc:
+                edge_error = exc
+                logger.warning(
+                    "edge-tts failed on chunk %d (attempt %d/%d): %s",
+                    chunk_index + 1,
+                    attempt + 1,
+                    max_retries,
+                    exc,
+                )
+                if output_path.exists():
+                    output_path.unlink(missing_ok=True)
+                if attempt + 1 < max_retries:
+                    await asyncio.sleep(base_backoff * (2**attempt))
 
     # Fallback to gTTS (lang="el")
     gtts_error: Exception | None = None
@@ -133,10 +135,12 @@ async def _synthesize_chunk_with_fallback(
     for attempt in range(2):
         try:
             await _synthesize_chunk_gtts(text, output_path, slow=slow_mode)
-            warning = (
-                f"Το τμήμα {chunk_index + 1} δημιουργήθηκε με εναλλακτική μηχανή gTTS "
-                f"(το edge-tts απέτυχε: {edge_error})."
-            )
+            warning = None
+            if not skip_edge:
+                warning = (
+                    f"Το τμήμα {chunk_index + 1} δημιουργήθηκε με εναλλακτική μηχανή gTTS "
+                    f"(το edge-tts απέτυχε: {edge_error})."
+                )
             return chunk_index, output_path, "gTTS", warning
         except Exception as exc:
             gtts_error = exc
@@ -243,12 +247,16 @@ async def _synthesize_all_chunks_async(
     results: dict[int, tuple[Path, str]] = {}
     failed_chunks: list[int] = []
     warnings: list[str] = []
+    consecutive_edge_failures = 0
+    edge_circuit_open = False
+    circuit_warned = False
 
     async def worker(idx: int, chunk_content: str) -> None:
-        nonlocal completed
+        nonlocal completed, consecutive_edge_failures, edge_circuit_open, circuit_warned
         chunk_path = work_dir / f"chunk_{idx:05d}.mp3"
         async with semaphore:
             try:
+                use_skip_edge = edge_circuit_open
                 _, out_path, engine, warn = await _synthesize_chunk_with_fallback(
                     chunk_index=idx,
                     text=chunk_content,
@@ -257,9 +265,22 @@ async def _synthesize_all_chunks_async(
                     rate_percent=rate_percent,
                     max_retries=max_retries,
                     base_backoff=base_backoff,
+                    skip_edge=use_skip_edge,
                 )
                 results[idx] = (out_path, engine)
-                if warn:
+                if engine == "edge-tts":
+                    consecutive_edge_failures = 0
+                elif not use_skip_edge:
+                    consecutive_edge_failures += 1
+                    if consecutive_edge_failures >= 3:
+                        edge_circuit_open = True
+                        if not circuit_warned:
+                            circuit_warned = True
+                            warnings.append(
+                                "Το edge-tts παρουσίασε συνεχόμενες απορρίψεις (πιθανό όριο IP/δικτύου)· "
+                                "τα υπόλοιπα τμήματα ολοκληρώθηκαν αυτόματα με gTTS (Ελληνικά)."
+                            )
+                if warn and len(warnings) < 10:
                     warnings.append(warn)
             except Exception as exc:
                 failed_chunks.append(idx + 1)

@@ -214,11 +214,43 @@ def get_available_providers(secrets: Mapping[str, object] | None = None) -> list
     return providers
 
 
+def _translate_chunk_google_gtx(chunk: str) -> str:
+    """Fallback to Google's public gtx endpoint via POST (more resilient on cloud IPs)."""
+    response = requests.post(
+        "https://translate.googleapis.com/translate_a/single",
+        params={"client": "gtx", "sl": "auto", "tl": "el", "dt": "t"},
+        data={"q": chunk},
+        timeout=30,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    if not payload or not isinstance(payload, list) or not payload[0]:
+        raise RuntimeError("Το Google Translate (gtx) επέστρεψε κενή απόκριση.")
+    translated = "".join(
+        str(segment[0]) for segment in payload[0] if segment and segment[0]
+    ).strip()
+    if not translated:
+        raise RuntimeError("Το Google Translate (gtx) επέστρεψε κενό αποτέλεσμα.")
+    return translated
+
+
+_DEEP_TRANSLATOR_DEGRADED = False
+
+
 def _translate_chunk_google(chunk: str) -> str:
-    translated = GoogleTranslator(source="auto", target="el").translate(chunk)
-    if translated is None or not str(translated).strip():
-        raise RuntimeError("Το Google Translate επέστρεψε κενό αποτέλεσμα.")
-    return str(translated).strip()
+    global _DEEP_TRANSLATOR_DEGRADED
+    if not _DEEP_TRANSLATOR_DEGRADED:
+        try:
+            translated = GoogleTranslator(source="auto", target="el").translate(chunk)
+            if translated is not None and str(translated).strip():
+                return str(translated).strip()
+        except Exception as primary_exc:
+            _DEEP_TRANSLATOR_DEGRADED = True
+            logger.warning(
+                "deep-translator GoogleTranslator failed (%s); switching to gtx POST endpoint.",
+                primary_exc,
+            )
+    return _translate_chunk_google_gtx(chunk)
 
 
 def _translate_chunk_deepl(chunk: str, api_key: str) -> str:
