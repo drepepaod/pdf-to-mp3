@@ -1,0 +1,64 @@
+name: Keep Streamlit App Awake
+
+on:
+  schedule:
+    # Ping and wake the Streamlit Community Cloud app twice daily (every 12 hours)
+    - cron: "0 */12 * * *"
+  workflow_dispatch:
+
+jobs:
+  keep-alive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Playwright Chromium
+        run: |
+          pip install --quiet playwright
+          playwright install chromium
+
+      - name: Ping or wake Streamlit Community Cloud app
+        run: |
+          python - <<'PY'
+          from playwright.sync_api import sync_playwright
+
+          URL = "https://drepepaod-pdf-to-mp3-app-s4fcb1.streamlit.app/"
+
+          with sync_playwright() as p:
+              browser = p.chromium.launch()
+              page = browser.new_page()
+              page.goto(URL, wait_until="domcontentloaded", timeout=30000)
+
+              # If Streamlit put the app to sleep, click the wake-up button
+              try:
+                  wake_btn = page.get_by_role("button", name="Yes, get this app back up!")
+                  wake_btn.wait_for(state="visible", timeout=15000)
+                  print("App was asleep — clicking wake-up button...")
+                  wake_btn.click()
+              except Exception:
+                  print("Wake button not shown (app likely already awake).")
+
+              # Wait for the Greek UI to confirm the app is awake and serving traffic
+              awake = False
+              for i in range(24):
+                  page.wait_for_timeout(5000)
+                  for frame in page.frames:
+                      try:
+                          text = frame.inner_text("body")
+                          if "Ελληνικό MP3" in text or "Βασικές ρυθμίσεις" in text:
+                              print(f"Verified app is awake after {(i + 1) * 5}s.")
+                              awake = True
+                              break
+                      except Exception:
+                          pass
+                  if awake:
+                      break
+
+              if not awake:
+                  print("Warning: app did not confirm UI within 90s (may still be booting).")
+              browser.close()
+          PY

@@ -368,6 +368,28 @@ def _inject_screen_wake_lock() -> None:
     )
 
 
+def _notify_parent_app_ready() -> None:
+    """Notify the top-level GitHub Pages PWA shell that the Streamlit app finished booting."""
+    components.html(
+        """
+        <script>
+        (() => {
+          try {
+            if (window.top && window.top !== window) {
+              window.top.postMessage(
+                { source: "pdf2mp3", type: "app_ready" },
+                "https://drepepaod.github.io"
+              );
+            }
+          } catch (e) {}
+        })();
+        </script>
+        """,
+        height=0,
+        width=0,
+    )
+
+
 def _notify_parent_active_job(job_id: str | None) -> None:
     """Sync active private job token with the top-level GitHub Pages PWA wrapper when embedded."""
     if not job_id:
@@ -693,6 +715,7 @@ def main() -> None:
     _init_session_state()
     _inject_mobile_css()
     _inject_pwa_head_links()
+    _notify_parent_app_ready()
     _render_header()
     _render_environment_warnings()
 
