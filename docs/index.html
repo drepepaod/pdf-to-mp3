@@ -94,19 +94,69 @@
     @keyframes spin {
       to { transform: rotate(360deg); }
     }
-    .fallback-link {
-      display: none;
-      margin-top: 0.5rem;
-      padding: 0.65rem 1.1rem;
+    /* Smart wake-up banner shown only if Streamlit Cloud is sleeping */
+    #wake-banner {
+      position: fixed;
+      left: 50%;
+      bottom: max(1rem, env(safe-area-inset-bottom));
+      transform: translateX(-50%) translateY(140%);
+      z-index: 20;
+      width: min(92vw, 440px);
+      padding: 1rem 1.1rem;
+      border-radius: 1rem;
+      background: rgba(15, 23, 42, 0.92);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(147, 197, 253, 0.4);
+      box-shadow: 0 16px 40px rgba(2, 6, 23, 0.65);
+      transition: transform 0.3s ease, opacity 0.3s ease;
+      opacity: 0;
+      pointer-events: none;
+    }
+    #wake-banner.visible {
+      transform: translateX(-50%) translateY(0);
+      opacity: 1;
+      pointer-events: auto;
+    }
+    #wake-banner h2 {
+      margin: 0 0 0.35rem 0;
+      font-size: 1rem;
+      color: #F8FAFC;
+    }
+    #wake-banner p {
+      margin: 0 0 0.8rem 0;
+      font-size: 0.86rem;
+      line-height: 1.4;
+      color: #CBD5E1;
+    }
+    .wake-actions {
+      display: flex;
+      gap: 0.6rem;
+      flex-wrap: wrap;
+    }
+    .wake-btn {
+      flex: 1 1 auto;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 2.75rem;
+      padding: 0.55rem 0.9rem;
       border-radius: 0.75rem;
-      background: rgba(37, 99, 235, 0.9);
-      color: #FFFFFF;
-      text-decoration: none;
       font-weight: 600;
       font-size: 0.92rem;
+      text-decoration: none;
+      cursor: pointer;
+      border: 1px solid transparent;
     }
-    .fallback-link.visible {
-      display: inline-block;
+    .wake-btn-primary {
+      background: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%);
+      color: #FFFFFF;
+      border-color: rgba(147, 197, 253, 0.5);
+    }
+    .wake-btn-secondary {
+      background: rgba(30, 41, 59, 0.88);
+      color: #F8FAFC;
+      border-color: rgba(148, 163, 184, 0.45);
     }
   </style>
 </head>
@@ -116,14 +166,27 @@
     <h1 class="loader-title">PDF σε Ελληνικό MP3</h1>
     <p class="loader-sub">Φόρτωση εφαρμογής…</p>
     <div class="spinner" aria-hidden="true"></div>
-    <a
-      id="fallback-link"
-      class="fallback-link"
-      href="https://drepepaod-pdf-to-mp3-app-s4fcb1.streamlit.app/"
-      rel="noopener"
-    >
-      Άνοιγμα απευθείας στο Streamlit
-    </a>
+  </div>
+
+  <div id="wake-banner" role="status" aria-live="polite">
+    <h2>😴 Ο server μπήκε σε αναμονή</h2>
+    <p>
+      Πάτα <strong>Αφύπνιση</strong> (και στο νέο παράθυρο το κουμπί «Yes, get this app back up!»),
+      έπειτα επέστρεψε εδώ ή πάτα <strong>Ανανέωση</strong>.
+    </p>
+    <div class="wake-actions">
+      <a
+        class="wake-btn wake-btn-primary"
+        href="https://drepepaod-pdf-to-mp3-app-s4fcb1.streamlit.app/"
+        target="_blank"
+        rel="noopener"
+      >
+        ⚡ Αφύπνιση
+      </a>
+      <button id="reload-frame-btn" type="button" class="wake-btn wake-btn-secondary">
+        🔄 Ανανέωση
+      </button>
+    </div>
   </div>
 
   <iframe
@@ -142,71 +205,100 @@
 
       const frame = document.getElementById("app-frame");
       const loader = document.getElementById("loader");
-      const fallback = document.getElementById("fallback-link");
+      const wakeBanner = document.getElementById("wake-banner");
+      const reloadBtn = document.getElementById("reload-frame-btn");
 
-      // Preserve active background job token across PWA closes/reopens
-      const params = new URLSearchParams(window.location.search);
-      let jobToken = (params.get("job") || "").trim();
-      if (!jobToken) {
-        try {
-          const raw = localStorage.getItem(JOB_STORAGE_KEY);
-          if (raw) {
-            const saved = JSON.parse(raw);
-            if (saved && saved.jobId && (Date.now() - Number(saved.savedAt || 0)) < JOB_TTL_MS) {
-              jobToken = String(saved.jobId).trim();
-            } else {
-              localStorage.removeItem(JOB_STORAGE_KEY);
+      const buildTargetUrl = () => {
+        const params = new URLSearchParams(window.location.search);
+        let jobToken = (params.get("job") || "").trim();
+        if (!jobToken) {
+          try {
+            const raw = localStorage.getItem(JOB_STORAGE_KEY);
+            if (raw) {
+              const saved = JSON.parse(raw);
+              if (saved && saved.jobId && (Date.now() - Number(saved.savedAt || 0)) < JOB_TTL_MS) {
+                jobToken = String(saved.jobId).trim();
+              } else {
+                localStorage.removeItem(JOB_STORAGE_KEY);
+              }
             }
+          } catch (e) {}
+        }
+        const targetUrl = new URL(STREAMLIT_BASE);
+        targetUrl.searchParams.set("embed", "true");
+        targetUrl.searchParams.set("embed_options", "dark_theme");
+        if (jobToken) {
+          targetUrl.searchParams.set("job", jobToken);
+        }
+        return targetUrl.toString();
+      };
+
+      let appReady = false;
+      let wakeTimer = null;
+
+      const scheduleWakeBanner = () => {
+        clearTimeout(wakeTimer);
+        wakeTimer = setTimeout(() => {
+          if (!appReady) {
+            loader.classList.add("hidden");
+            wakeBanner.classList.add("visible");
           }
-        } catch (e) {}
-      }
+        }, 12000);
+      };
 
-      const targetUrl = new URL(STREAMLIT_BASE);
-      targetUrl.searchParams.set("embed", "true");
-      targetUrl.searchParams.set("embed_options", "dark_theme");
-      if (jobToken) {
-        targetUrl.searchParams.set("job", jobToken);
-      }
-
-      frame.src = targetUrl.toString();
-
-      let loaded = false;
-      const hideLoader = () => {
-        if (loaded) return;
-        loaded = true;
-        loader.classList.add("hidden");
+      const loadApp = () => {
+        appReady = false;
+        wakeBanner.classList.remove("visible");
+        loader.classList.remove("hidden");
+        frame.src = buildTargetUrl();
+        scheduleWakeBanner();
       };
 
       frame.addEventListener("load", () => {
-        setTimeout(hideLoader, 450);
+        // Hide initial splash once iframe responds; wakeBanner will still appear if app_ready never arrives
+        setTimeout(() => loader.classList.add("hidden"), 700);
       });
 
-      // If Streamlit Cloud is waking from sleep, reveal direct fallback button after 12s
-      setTimeout(() => {
-        if (!loaded) fallback.classList.add("visible");
-      }, 12000);
+      reloadBtn.addEventListener("click", loadApp);
 
-      // Receive active job token updates from the embedded Streamlit app
+      // If user returns from waking up Streamlit in another tab, auto-reload the frame
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible" && !appReady && wakeBanner.classList.contains("visible")) {
+          loadApp();
+        }
+      });
+
       window.addEventListener("message", (event) => {
         const origin = String(event.origin || "");
         if (!origin.endsWith(".streamlit.app") && !origin.endsWith(".streamlitapp.com")) {
           return;
         }
         const data = event.data;
-        if (!data || data.source !== "pdf2mp3" || data.type !== "active_job") {
+        if (!data || data.source !== "pdf2mp3") {
           return;
         }
-        try {
-          if (data.jobId) {
-            localStorage.setItem(
-              JOB_STORAGE_KEY,
-              JSON.stringify({ jobId: String(data.jobId), savedAt: Date.now() })
-            );
-          } else {
-            localStorage.removeItem(JOB_STORAGE_KEY);
-          }
-        } catch (e) {}
+        if (data.type === "app_ready") {
+          appReady = true;
+          clearTimeout(wakeTimer);
+          loader.classList.add("hidden");
+          wakeBanner.classList.remove("visible");
+          return;
+        }
+        if (data.type === "active_job") {
+          try {
+            if (data.jobId) {
+              localStorage.setItem(
+                JOB_STORAGE_KEY,
+                JSON.stringify({ jobId: String(data.jobId), savedAt: Date.now() })
+              );
+            } else {
+              localStorage.removeItem(JOB_STORAGE_KEY);
+            }
+          } catch (e) {}
+        }
       });
+
+      loadApp();
 
       if ("serviceWorker" in navigator) {
         window.addEventListener("load", () => {
