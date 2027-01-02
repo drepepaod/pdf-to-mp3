@@ -13,16 +13,10 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, Mapping
 
-import requests
-from deep_translator import GoogleTranslator
-from langdetect import DetectorFactory, LangDetectException, detect_langs
-
 from cleaner import chunk_text
 
 logger = logging.getLogger(__name__)
-
-# Deterministic langdetect results
-DetectorFactory.seed = 0
+_LANGDETECT_SEEDED = False
 
 DEFAULT_TRANSLATION_CHUNK_SIZE = 2500
 DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
@@ -134,6 +128,12 @@ def detect_language(text: str) -> LanguageDetectionResult:
 
     detected_lang = "unknown"
     top_prob = 0.0
+    global _LANGDETECT_SEEDED
+    from langdetect import DetectorFactory, LangDetectException, detect_langs
+
+    if not _LANGDETECT_SEEDED:
+        DetectorFactory.seed = 0
+        _LANGDETECT_SEEDED = True
     try:
         candidates = detect_langs(sample)
         if candidates:
@@ -216,6 +216,8 @@ def get_available_providers(secrets: Mapping[str, object] | None = None) -> list
 
 def _translate_chunk_google_gtx(chunk: str) -> str:
     """Fallback to Google's public gtx endpoint via POST (more resilient on cloud IPs)."""
+    import requests
+
     response = requests.post(
         "https://translate.googleapis.com/translate_a/single",
         params={"client": "gtx", "sl": "auto", "tl": "el", "dt": "t"},
@@ -241,6 +243,8 @@ def _translate_chunk_google(chunk: str) -> str:
     global _DEEP_TRANSLATOR_DEGRADED
     if not _DEEP_TRANSLATOR_DEGRADED:
         try:
+            from deep_translator import GoogleTranslator
+
             translated = GoogleTranslator(source="auto", target="el").translate(chunk)
             if translated is not None and str(translated).strip():
                 return str(translated).strip()
@@ -254,6 +258,8 @@ def _translate_chunk_google(chunk: str) -> str:
 
 
 def _translate_chunk_deepl(chunk: str, api_key: str) -> str:
+    import requests
+
     base_url = (
         "https://api-free.deepl.com/v2/translate"
         if api_key.endswith(":fx")
@@ -274,6 +280,8 @@ def _translate_chunk_deepl(chunk: str, api_key: str) -> str:
 
 
 def _translate_chunk_gemini(chunk: str, api_key: str, model: str) -> str:
+    import requests
+
     url = (
         f"https://generativelanguage.googleapis.com/v1beta/models/"
         f"{model}:generateContent"

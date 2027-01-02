@@ -12,6 +12,9 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="PDF σε MP3" />
 
+  <link rel="dns-prefetch" href="https://drepepaod-pdf-to-mp3-app-s4fcb1.streamlit.app" />
+  <link rel="preconnect" href="https://drepepaod-pdf-to-mp3-app-s4fcb1.streamlit.app" crossorigin />
+
   <link rel="manifest" href="./manifest.json" />
   <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192x192.png" />
@@ -59,7 +62,7 @@
       padding: 1.5rem;
       text-align: center;
       background: radial-gradient(circle at 50% 35%, #1E2952 0%, #0B1120 75%);
-      transition: opacity 0.35s ease, visibility 0.35s ease;
+      transition: opacity 0.22s ease, visibility 0.22s ease;
     }
     #loader.hidden {
       opacity: 0;
@@ -94,7 +97,7 @@
     @keyframes spin {
       to { transform: rotate(360deg); }
     }
-    /* Smart wake-up banner shown only if Streamlit Cloud is sleeping */
+    /* Smart wake-up banner shown only if Streamlit Cloud is sleeping or restarting */
     #wake-banner {
       position: fixed;
       left: 50%;
@@ -104,12 +107,12 @@
       width: min(92vw, 440px);
       padding: 1rem 1.1rem;
       border-radius: 1rem;
-      background: rgba(15, 23, 42, 0.92);
+      background: rgba(15, 23, 42, 0.94);
       backdrop-filter: blur(14px);
       -webkit-backdrop-filter: blur(14px);
       border: 1px solid rgba(147, 197, 253, 0.4);
       box-shadow: 0 16px 40px rgba(2, 6, 23, 0.65);
-      transition: transform 0.3s ease, opacity 0.3s ease;
+      transition: transform 0.25s ease, opacity 0.25s ease;
       opacity: 0;
       pointer-events: none;
     }
@@ -199,7 +202,9 @@
 
   <script>
     (() => {
-      const STREAMLIT_BASE = "https://drepepaod-pdf-to-mp3-app-s4fcb1.streamlit.app/";
+      // Load the direct inner Streamlit endpoint (/~/+/) to bypass Streamlit Cloud's
+      // heavy outer wrapper + statuspage iframe (~2x faster initial open, no footer bar).
+      const STREAMLIT_DIRECT = "https://drepepaod-pdf-to-mp3-app-s4fcb1.streamlit.app/~/+/";
       const JOB_STORAGE_KEY = "pdf2mp3_active_job";
       const JOB_TTL_MS = 2 * 60 * 60 * 1000;
 
@@ -224,7 +229,7 @@
             }
           } catch (e) {}
         }
-        const targetUrl = new URL(STREAMLIT_BASE);
+        const targetUrl = new URL(STREAMLIT_DIRECT);
         targetUrl.searchParams.set("embed", "true");
         targetUrl.searchParams.set("embed_options", "dark_theme");
         if (jobToken) {
@@ -243,7 +248,7 @@
             loader.classList.add("hidden");
             wakeBanner.classList.add("visible");
           }
-        }, 12000);
+        }, 10000);
       };
 
       const loadApp = () => {
@@ -255,13 +260,12 @@
       };
 
       frame.addEventListener("load", () => {
-        // Hide initial splash once iframe responds; wakeBanner will still appear if app_ready never arrives
-        setTimeout(() => loader.classList.add("hidden"), 700);
+        // Reveal the iframe promptly once connected; app_ready also clears wakeTimer immediately
+        setTimeout(() => loader.classList.add("hidden"), 150);
       });
 
       reloadBtn.addEventListener("click", loadApp);
 
-      // If user returns from waking up Streamlit in another tab, auto-reload the frame
       document.addEventListener("visibilitychange", () => {
         if (document.visibilityState === "visible" && !appReady && wakeBanner.classList.contains("visible")) {
           loadApp();

@@ -7,7 +7,6 @@ automatically reconnects via the ?job=<id> URL parameter or the Recent Jobs pane
 
 from __future__ import annotations
 
-import base64
 import inspect
 import json
 import time
@@ -31,7 +30,6 @@ from ocr_engine import (
     DEFAULT_OCR_DPI,
     DEFAULT_OCR_LANG,
     OCR_LANGUAGES,
-    check_ocr_environment,
 )
 from translator import (
     LANGUAGE_NAMES_EL,
@@ -44,7 +42,6 @@ from tts_engine import (
     DEFAULT_TTS_CHUNK_SIZE,
     DEFAULT_VOICE,
     GREEK_VOICES,
-    check_ffmpeg_available,
 )
 
 
@@ -83,15 +80,31 @@ def _get_job_manager() -> BackgroundJobManager:
 
 @st.cache_data(show_spinner=False)
 def _get_environment_status() -> tuple[tuple[bool, str], tuple[bool, str]]:
-    return check_ffmpeg_available(), check_ocr_environment()
+    """Fast PATH check on startup (avoids spawning slow subprocesses before first paint)."""
+    import shutil
+
+    ffmpeg_ok = shutil.which("ffmpeg") is not None
+    ffmpeg_msg = (
+        "Το ffmpeg είναι διαθέσιμο."
+        if ffmpeg_ok
+        else "Δεν βρέθηκε το ffmpeg στο σύστημα (προσθέστε `ffmpeg` στο packages.txt)."
+    )
+    missing_ocr = [
+        pkg
+        for bin_name, pkg in (("tesseract", "tesseract-ocr"), ("pdftoppm", "poppler-utils"))
+        if shutil.which(bin_name) is None
+    ]
+    if missing_ocr:
+        ocr_status = (False, f"Λείπουν πακέτα συστήματος για OCR: {', '.join(missing_ocr)}.")
+    else:
+        ocr_status = (True, "Το περιβάλλον OCR είναι έτοιμο.")
+    return (ffmpeg_ok, ffmpeg_msg), ocr_status
 
 
-@st.cache_data(show_spinner=False)
-def _get_header_icon_data_uri() -> str:
+def _get_header_icon_src() -> str:
     if not APP_ICON_PATH.exists():
         return ""
-    encoded = base64.b64encode(APP_ICON_PATH.read_bytes()).decode("ascii")
-    return f"data:image/png;base64,{encoded}"
+    return "./app/static/icon-192x192.png"
 
 
 def _inject_mobile_css() -> None:
@@ -318,11 +331,19 @@ def _inject_mobile_css() -> None:
 
 
 def _inject_pwa_head_links() -> None:
-    """Inject PWA manifest, apple-touch-icon, and favicon links into document head."""
+    """Signal app_ready to top-level PWA wrapper and inject favicon/manifest links when direct."""
     components.html(
         """
         <script>
         (() => {
+          try {
+            if (window.top && window.top !== window) {
+              window.top.postMessage(
+                { source: "pdf2mp3", type: "app_ready" },
+                "https://drepepaod.github.io"
+              );
+            }
+          } catch (e) {}
           try {
             const doc = window.parent.document;
             if (!doc || !doc.head || doc.head.querySelector('[data-pdf2mp3-pwa="1"]')) return;
@@ -337,7 +358,7 @@ def _inject_pwa_head_links() -> None:
             addTag('link', { rel: 'icon', type: 'image/png', sizes: '32x32', href: '/app/static/favicon-32x32.png' });
             addTag('link', { rel: 'icon', type: 'image/png', sizes: '64x64', href: '/app/static/favicon-64x64.png' });
             addTag('link', { rel: 'shortcut icon', href: '/app/static/favicon.ico' });
-            addTag('meta', { name: 'theme-color', content: '#2563EB' });
+            addTag('meta', { name: 'theme-color', content: '#0B1120' });
             addTag('meta', { name: 'apple-mobile-web-app-capable', content: 'yes' });
             addTag('meta', { name: 'apple-mobile-web-app-title', content: 'PDF σε MP3' });
           } catch (e) {}
@@ -358,28 +379,6 @@ def _inject_screen_wake_lock() -> None:
           try {
             if ('wakeLock' in navigator && document.visibilityState === 'visible') {
               await navigator.wakeLock.request('screen');
-            }
-          } catch (e) {}
-        })();
-        </script>
-        """,
-        height=0,
-        width=0,
-    )
-
-
-def _notify_parent_app_ready() -> None:
-    """Notify the top-level GitHub Pages PWA shell that the Streamlit app finished booting."""
-    components.html(
-        """
-        <script>
-        (() => {
-          try {
-            if (window.top && window.top !== window) {
-              window.top.postMessage(
-                { source: "pdf2mp3", type: "app_ready" },
-                "https://drepepaod.github.io"
-              );
             }
           } catch (e) {}
         })();
@@ -434,10 +433,10 @@ def _register_my_job(job_id: str | None) -> None:
 
 
 def _render_header() -> None:
-    icon_uri = _get_header_icon_data_uri()
+    icon_src = _get_header_icon_src()
     icon_html = (
-        f'<img src="{icon_uri}" alt="PDF σε MP3" class="app-header-icon" />'
-        if icon_uri
+        f'<img src="{icon_src}" alt="PDF σε MP3" class="app-header-icon" width="64" height="64" />'
+        if icon_src
         else ""
     )
     st.markdown(
@@ -715,7 +714,6 @@ def main() -> None:
     _init_session_state()
     _inject_mobile_css()
     _inject_pwa_head_links()
-    _notify_parent_app_ready()
     _render_header()
     _render_environment_warnings()
 

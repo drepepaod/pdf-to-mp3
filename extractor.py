@@ -9,9 +9,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Sequence
 
-from docx import Document
-from pypdf import PdfReader
-
 from ocr_engine import (
     DEFAULT_OCR_DPI,
     DEFAULT_OCR_LANG,
@@ -87,6 +84,8 @@ def infer_effective_filename(
 
 def get_pdf_page_count(pdf_bytes: bytes) -> int:
     """Return the total page count of a PDF without extracting full text."""
+    from pypdf import PdfReader
+
     reader = PdfReader(io.BytesIO(pdf_bytes))
     return len(reader.pages)
 
@@ -94,6 +93,8 @@ def get_pdf_page_count(pdf_bytes: bytes) -> int:
 def estimate_pdf_needs_ocr(pdf_bytes: bytes, sample_pages: int = 3) -> bool:
     """Quickly sample the first few pages to guess whether a PDF is likely scanned."""
     try:
+        from pypdf import PdfReader
+
         reader = PdfReader(io.BytesIO(pdf_bytes))
         total = len(reader.pages)
         if total == 0:
@@ -120,6 +121,8 @@ def inspect_pdf_stream(
     skips heavy text sampling for very large PDFs (> 40 MB) during upload UI render.
     """
     try:
+        from pypdf import PdfReader
+
         stream.seek(0)
         reader = PdfReader(stream)
         total = len(reader.pages)
@@ -152,6 +155,8 @@ def extract_from_pdf(
     progress_callback: ProgressCallback | None = None,
 ) -> ExtractionResult:
     """Extract text from a PDF with automatic per-page OCR fallback for scanned pages."""
+    from pypdf import PdfReader
+
     reader = PdfReader(io.BytesIO(pdf_bytes))
     total_pages = len(reader.pages)
     if total_pages == 0:
@@ -255,6 +260,8 @@ def extract_from_pdf(
 
 def extract_from_docx(docx_bytes: bytes) -> ExtractionResult:
     """Extract paragraph and table text from a .docx file."""
+    from docx import Document
+
     doc = Document(io.BytesIO(docx_bytes))
     blocks: list[str] = []
 

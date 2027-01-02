@@ -15,10 +15,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Sequence
 
-import edge_tts
-import requests
-from gtts import gTTS
-
 from cleaner import chunk_text
 
 logger = logging.getLogger(__name__)
@@ -84,6 +80,8 @@ def sanitize_filename(name: str, fallback: str = "greek_audio") -> str:
 
 
 def _download_file_atomic(url: str, dest: Path) -> None:
+    import requests
+
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = dest.with_suffix(dest.suffix + ".part")
     with requests.get(url, stream=True, timeout=120) as resp:
@@ -248,6 +246,8 @@ async def _synthesize_chunk_edge(
     voice: str,
     rate_str: str,
 ) -> None:
+    import edge_tts
+
     communicate = edge_tts.Communicate(text=text, voice=voice, rate=rate_str)
     await communicate.save(str(output_path))
     if not output_path.exists() or output_path.stat().st_size == 0:
@@ -260,6 +260,8 @@ async def _synthesize_chunk_gtts(
     slow: bool = False,
 ) -> None:
     def _run_sync() -> None:
+        from gtts import gTTS
+
         tts = gTTS(text=text, lang="el", slow=slow)
         tts.save(str(output_path))
 

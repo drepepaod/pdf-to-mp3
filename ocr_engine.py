@@ -14,11 +14,10 @@ import io
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Callable, Sequence
+from typing import TYPE_CHECKING, Callable, Sequence
 
-import pytesseract
-from pdf2image import convert_from_path
-from PIL import Image, ImageOps
+if TYPE_CHECKING:
+    from PIL import Image
 
 SUPPORTED_IMAGE_EXTENSIONS: frozenset[str] = frozenset({".jpg", ".jpeg", ".png", ".webp"})
 
@@ -75,6 +74,8 @@ def preprocess_image(
     max_dimension: int = MAX_IMAGE_DIMENSION,
 ) -> Image.Image:
     """Apply EXIF orientation fix, optional downscaling, grayscale, and auto-contrast."""
+    from PIL import Image, ImageOps
+
     oriented = ImageOps.exif_transpose(image)
     try:
         width, height = oriented.size
@@ -108,6 +109,8 @@ def ocr_image(
     psm: int = 3,
 ) -> str:
     """Run Tesseract OCR on a PIL Image after lightweight preprocessing."""
+    import pytesseract
+
     valid_lang = lang if lang in OCR_LANGUAGES else DEFAULT_OCR_LANG
     processed = preprocess_image(image)
     try:
@@ -128,6 +131,8 @@ def ocr_image_bytes(
     """Run OCR directly on raw image bytes (upload or st.camera_input)."""
     if not image_bytes:
         return ""
+
+    from PIL import Image
 
     with Image.open(io.BytesIO(image_bytes)) as img:
         text = ocr_image(img, lang=lang, psm=psm)
@@ -176,6 +181,8 @@ def ocr_pdf_page(
     dpi: int = DEFAULT_OCR_DPI,
 ) -> str:
     """Render and OCR a single 1-indexed PDF page, releasing RAM immediately after."""
+    from pdf2image import convert_from_path
+
     clamped_dpi = max(150, min(300, int(dpi)))
     rendered_pages: list[Image.Image] = []
     try:

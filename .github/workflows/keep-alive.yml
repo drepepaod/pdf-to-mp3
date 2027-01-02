@@ -2,8 +2,8 @@ name: Keep Streamlit App Awake
 
 on:
   schedule:
-    # Ping and wake the Streamlit Community Cloud app twice daily (every 12 hours)
-    - cron: "0 */12 * * *"
+    # Ping and wake the Streamlit Community Cloud app every 6 hours to prevent sleep
+    - cron: "0 */6 * * *"
   workflow_dispatch:
 
 jobs:
