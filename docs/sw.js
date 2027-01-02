@@ -1,4 +1,4 @@
-const CACHE_NAME = "pdf-to-mp3-shell-v2";
+const CACHE_NAME = "pdf-to-mp3-shell-v3";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
