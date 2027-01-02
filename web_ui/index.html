@@ -1,0 +1,1313 @@
+<!doctype html>
+<html lang="el">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>PDF &amp; Εικόνα σε Ελληνικό MP3</title>
+  <meta name="description" content="Μετατροπή PDF, φωτογραφιών, κάμερας, Word και κειμένου σε ελληνικό MP3 με OCR και αυτόματη μετάφραση." />
+  <meta name="theme-color" content="#0B1120" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="PDF σε MP3" />
+
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon-opaque.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192x192.png" />
+  <link rel="icon" type="image/png" sizes="64x64" href="/static/favicon-64x64.png" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32x32.png" />
+  <link rel="shortcut icon" href="/favicon.ico" />
+
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg-fallback: #0B1120;
+      --text-main: #F8FAFC;
+      --text-muted: #CBD5E1;
+      --glass-card: rgba(12, 19, 38, 0.56);
+      --glass-surface: rgba(15, 23, 42, 0.72);
+      --glass-border: rgba(148, 163, 184, 0.34);
+      --accent: #3B82F6;
+      --accent-strong: #2563EB;
+      --accent-deep: #1D4ED8;
+      --focus-ring: #93C5FD;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background-color: var(--bg-fallback);
+      color: var(--text-main);
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+    body {
+      isolation: isolate;
+      padding: max(0.85rem, env(safe-area-inset-top)) 0.55rem max(2.2rem, env(safe-area-inset-bottom));
+    }
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      z-index: -2;
+      pointer-events: none;
+      background-color: var(--bg-fallback);
+      background-image: url("/static/app-bg.jpg");
+      background-image: image-set(
+        url("/static/app-bg.webp") type("image/webp"),
+        url("/static/app-bg.jpg") type("image/jpeg")
+      );
+      background-size: cover;
+      background-position: center center;
+      background-repeat: no-repeat;
+      transform: translateZ(0);
+    }
+    body::after {
+      content: "";
+      position: fixed;
+      inset: 0;
+      z-index: -1;
+      pointer-events: none;
+      background: linear-gradient(
+        180deg,
+        rgba(7, 11, 26, 0.44) 0%,
+        rgba(10, 16, 36, 0.58) 55%,
+        rgba(7, 12, 28, 0.72) 100%
+      );
+    }
+
+    .app-shell {
+      max-width: 700px;
+      margin: 0 auto;
+      padding: 1.25rem 1.2rem 1.85rem;
+      background: var(--glass-card);
+      backdrop-filter: blur(10px) saturate(135%);
+      -webkit-backdrop-filter: blur(10px) saturate(135%);
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      border-radius: 1.25rem;
+      box-shadow: 0 20px 50px rgba(2, 6, 23, 0.52);
+    }
+    @media (max-width: 640px) {
+      body { padding: max(0.5rem, env(safe-area-inset-top)) 0.4rem max(1.8rem, env(safe-area-inset-bottom)); }
+      .app-shell { padding: 1rem 0.9rem 1.6rem; border-radius: 1rem; }
+    }
+
+    .header-card {
+      background: linear-gradient(135deg, rgba(30, 41, 82, 0.85) 0%, rgba(37, 99, 235, 0.74) 100%);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(147, 197, 253, 0.36);
+      box-shadow: 0 10px 28px rgba(2, 6, 23, 0.35);
+      padding: 1.05rem 1.15rem;
+      border-radius: 1rem;
+      margin-bottom: 1.15rem;
+      display: flex;
+      align-items: center;
+      gap: 0.9rem;
+    }
+    .header-icon {
+      width: 64px;
+      height: 64px;
+      flex-shrink: 0;
+      border-radius: 14px;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+    }
+    .header-text h1 {
+      margin: 0 0 0.28rem 0;
+      font-size: 1.32rem;
+      line-height: 1.22;
+      color: #FFFFFF;
+    }
+    .header-text p {
+      margin: 0;
+      font-size: 0.9rem;
+      color: #EFF6FF;
+      opacity: 0.95;
+    }
+
+    .section-title {
+      margin: 1.15rem 0 0.65rem;
+      font-size: 1.15rem;
+      font-weight: 700;
+      color: var(--text-main);
+    }
+    .field-label {
+      display: block;
+      font-size: 0.92rem;
+      font-weight: 600;
+      margin-bottom: 0.4rem;
+      color: var(--text-main);
+    }
+    .caption {
+      font-size: 0.84rem;
+      color: var(--text-muted);
+      margin: 0.45rem 0 0;
+    }
+
+    /* Segmented mode pills */
+    .mode-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.55rem;
+      margin-bottom: 0.95rem;
+    }
+    .mode-pill {
+      flex: 1 1 auto;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.4rem;
+      min-height: 2.7rem;
+      padding: 0.45rem 0.8rem;
+      border-radius: 0.75rem;
+      background: rgba(15, 23, 42, 0.64);
+      border: 1px solid rgba(148, 163, 184, 0.34);
+      color: var(--text-main);
+      font-size: 0.94rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.16s ease, border-color 0.16s ease;
+    }
+    .mode-pill[aria-pressed="true"] {
+      background: rgba(37, 99, 235, 0.35);
+      border-color: #93C5FD;
+      box-shadow: 0 0 0 1px rgba(147, 197, 253, 0.35);
+    }
+
+    /* Glass upload dropzone */
+    .dropzone {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 0.55rem;
+      min-height: 7.2rem;
+      padding: 1.1rem;
+      text-align: center;
+      background: var(--glass-surface);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1.5px dashed rgba(148, 163, 184, 0.48);
+      border-radius: 0.95rem;
+      cursor: pointer;
+      transition: border-color 0.16s ease, background 0.16s ease;
+    }
+    .dropzone.dragover {
+      border-color: #93C5FD;
+      background: rgba(30, 58, 138, 0.42);
+    }
+    .dropzone input[type="file"] {
+      position: absolute;
+      inset: 0;
+      opacity: 0;
+      cursor: pointer;
+      width: 100%;
+      height: 100%;
+    }
+    .upload-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      padding: 0.5rem 1rem;
+      border-radius: 0.7rem;
+      background: rgba(30, 41, 59, 0.9);
+      border: 1px solid rgba(148, 163, 184, 0.48);
+      font-weight: 600;
+      font-size: 0.95rem;
+      color: #FFFFFF;
+      pointer-events: none;
+    }
+
+    .camera-queue {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      margin-top: 0.7rem;
+    }
+    .cam-thumb {
+      position: relative;
+      width: 68px;
+      height: 86px;
+      border-radius: 0.55rem;
+      overflow: hidden;
+      border: 1px solid rgba(148, 163, 184, 0.45);
+      background: #0F172A;
+    }
+    .cam-thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .cam-thumb button {
+      position: absolute;
+      top: 2px;
+      right: 2px;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      border: 0;
+      background: rgba(15, 23, 42, 0.85);
+      color: #FFFFFF;
+      font-size: 0.75rem;
+      cursor: pointer;
+      padding: 0;
+    }
+
+    .banner {
+      margin-top: 0.75rem;
+      padding: 0.75rem 0.95rem;
+      border-radius: 0.85rem;
+      font-size: 0.9rem;
+      background: var(--glass-surface);
+      border: 1px solid var(--glass-border);
+    }
+    .banner-success { border-color: rgba(74, 222, 128, 0.55); background: rgba(20, 83, 45, 0.42); }
+    .banner-warn { border-color: rgba(250, 204, 21, 0.55); background: rgba(113, 63, 18, 0.42); }
+    .banner-error { border-color: rgba(248, 113, 113, 0.6); background: rgba(127, 29, 29, 0.48); }
+    .banner-info { border-color: rgba(96, 165, 250, 0.55); background: rgba(30, 58, 138, 0.42); }
+
+    .control-group {
+      margin-bottom: 0.95rem;
+    }
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      gap: 0.7rem;
+      cursor: pointer;
+      padding: 0.55rem 0.75rem;
+      border-radius: 0.8rem;
+      background: rgba(15, 23, 42, 0.55);
+      border: 1px solid rgba(148, 163, 184, 0.28);
+    }
+    .toggle-row input[type="checkbox"] {
+      width: 1.25rem;
+      height: 1.25rem;
+      accent-color: var(--accent);
+      flex-shrink: 0;
+    }
+
+    select, input[type="number"], textarea {
+      width: 100%;
+      padding: 0.68rem 0.85rem;
+      border-radius: 0.75rem;
+      background: rgba(15, 23, 42, 0.82);
+      border: 1px solid rgba(148, 163, 184, 0.42);
+      color: var(--text-main);
+      font-size: 0.96rem;
+      font-family: inherit;
+    }
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent);
+      height: 1.6rem;
+      cursor: pointer;
+    }
+    .range-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 0.2rem;
+    }
+    .range-badge {
+      font-size: 0.88rem;
+      font-weight: 700;
+      color: #93C5FD;
+    }
+    .two-col {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.7rem;
+      margin-top: 0.55rem;
+    }
+
+    details.glass-expander {
+      margin: 0.9rem 0;
+      border-radius: 0.9rem;
+      background: var(--glass-surface);
+      border: 1px solid var(--glass-border);
+      overflow: hidden;
+    }
+    details.glass-expander > summary {
+      padding: 0.85rem 1rem;
+      font-weight: 600;
+      font-size: 0.96rem;
+      cursor: pointer;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      user-select: none;
+    }
+    details.glass-expander > summary::-webkit-details-marker { display: none; }
+    details.glass-expander > summary::after {
+      content: "▾";
+      font-size: 1rem;
+      color: var(--text-muted);
+      transition: transform 0.18s ease;
+    }
+    details.glass-expander[open] > summary::after {
+      transform: rotate(180deg);
+    }
+    .expander-body {
+      padding: 0.2rem 1rem 1rem;
+      border-top: 1px solid rgba(148, 163, 184, 0.2);
+    }
+
+    .btn {
+      width: 100%;
+      min-height: 3.25rem;
+      padding: 0.75rem 1.1rem;
+      border-radius: 0.85rem;
+      font-size: 1.04rem;
+      font-weight: 700;
+      font-family: inherit;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.5rem;
+      text-decoration: none;
+      transition: background 0.18s ease, border-color 0.18s ease, transform 0.12s ease;
+    }
+    .btn-primary {
+      background: linear-gradient(135deg, rgba(37, 99, 235, 0.96) 0%, rgba(29, 78, 216, 0.96) 100%);
+      border: 1px solid rgba(147, 197, 253, 0.55);
+      color: #FFFFFF;
+      box-shadow: 0 8px 22px rgba(37, 99, 235, 0.36);
+    }
+    .btn-primary:hover:not(:disabled) {
+      background: linear-gradient(135deg, #3B82F6 0%, #2563EB 100%);
+      border-color: #BFDBFE;
+    }
+    .btn-secondary {
+      background: rgba(30, 41, 59, 0.82);
+      border: 1px solid rgba(148, 163, 184, 0.44);
+      color: var(--text-main);
+    }
+    .btn-secondary:hover:not(:disabled) {
+      background: rgba(51, 65, 85, 0.92);
+      border-color: rgba(147, 197, 253, 0.7);
+    }
+    .btn:disabled {
+      opacity: 0.52;
+      cursor: not-allowed;
+      box-shadow: none;
+    }
+    .btn-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 0.65rem;
+      margin-top: 0.75rem;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--focus-ring);
+      outline-offset: 2px;
+    }
+
+    /* Progress card */
+    .progress-card {
+      padding: 1rem 1.05rem;
+      border-radius: 0.95rem;
+      background: var(--glass-surface);
+      border: 1px solid rgba(147, 197, 253, 0.4);
+      margin-bottom: 1rem;
+    }
+    .progress-label {
+      font-weight: 600;
+      font-size: 0.96rem;
+      margin-bottom: 0.55rem;
+    }
+    .progress-track {
+      width: 100%;
+      height: 12px;
+      border-radius: 999px;
+      background: rgba(30, 41, 59, 0.9);
+      overflow: hidden;
+      border: 1px solid rgba(148, 163, 184, 0.28);
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #3B82F6 0%, #38BDF8 100%);
+      transition: width 0.25s ease;
+    }
+
+    /* Result panel */
+    .result-panel {
+      margin-top: 1.25rem;
+      padding-top: 1rem;
+      border-top: 1px solid rgba(148, 163, 184, 0.28);
+    }
+    audio {
+      width: 100%;
+      margin: 0.6rem 0;
+      border-radius: 0.75rem;
+    }
+    .stats-list {
+      margin: 0.85rem 0;
+      padding-left: 1.15rem;
+      font-size: 0.91rem;
+      color: var(--text-main);
+    }
+    .stats-list li { margin-bottom: 0.3rem; }
+    .job-item-btn {
+      width: 100%;
+      text-align: left;
+      justify-content: flex-start;
+      min-height: 2.75rem;
+      font-size: 0.9rem;
+      font-weight: 600;
+      margin-top: 0.45rem;
+    }
+    .hidden { display: none !important; }
+
+    @media (forced-colors: active) {
+      body::before, body::after { display: none; }
+      .app-shell, .header-card, .dropzone, .btn, details.glass-expander, .progress-card {
+        background: Canvas !important;
+        color: CanvasText !important;
+        border: 1px solid CanvasText !important;
+        backdrop-filter: none !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="app-shell">
+    <header class="header-card">
+      <img src="/static/icon-192x192.png" alt="PDF σε MP3" class="header-icon" width="64" height="64" />
+      <div class="header-text">
+        <h1>Κείμενο &amp; Εικόνα σε Ελληνικό MP3</h1>
+        <p>PDF, φωτογραφίες βιβλίου, κάμερα κινητού, Word ή κείμενο &rarr; OCR &rarr; Καθαρισμός &rarr; Μετάφραση στα ελληνικά &rarr; Ήχος MP3</p>
+      </div>
+    </header>
+
+    <div id="env-warning" class="banner banner-error hidden" role="alert"></div>
+    <div id="error-banner" class="banner banner-error hidden" role="alert"></div>
+
+    <!-- Live job / OCR progress panel -->
+    <section id="progress-section" class="progress-card hidden" aria-live="polite">
+      <div id="progress-label" class="progress-label">⏳ Προετοιμασία...</div>
+      <div class="progress-track"><div id="progress-fill" class="progress-fill"></div></div>
+      <div id="progress-note" class="banner banner-info">
+        🔒 <strong>Εκτέλεση στο παρασκήνιο ενεργή (ιδιωτική συνεδρία):</strong> Μπορείς να κλειδώσεις το κινητό ή να αλλάξεις εφαρμογή. Η μετατροπή συνεχίζει — μόλις επιστρέψεις θα βρεις το έτοιμο MP3 σου.
+      </div>
+    </section>
+
+    <!-- Main form -->
+    <section id="form-section">
+      <label class="field-label">Επιλέξτε πηγή εισόδου:</label>
+      <div class="mode-pills" role="group" aria-label="Πηγή εισόδου">
+        <button type="button" class="mode-pill" data-mode="doc" aria-pressed="true">📄 PDF / Έγγραφο</button>
+        <button type="button" class="mode-pill" data-mode="images" aria-pressed="false">🖼️ Εικόνες</button>
+        <button type="button" class="mode-pill" data-mode="camera" aria-pressed="false">📷 Κάμερα</button>
+      </div>
+
+      <!-- Doc upload -->
+      <div id="panel-doc">
+        <label class="field-label" for="input-doc">Επιλέξτε PDF, Word (.docx), TXT ή MD</label>
+        <div class="dropzone" id="dropzone-doc">
+          <span class="upload-chip">⬆️ Επιλογή αρχείου</span>
+          <span class="caption">PDF, DOCX, TXT, MD (ή εικόνα JPG/PNG/WEBP) • έως 200 MB</span>
+          <input id="input-doc" type="file" />
+        </div>
+        <div id="doc-status" class="banner banner-success hidden"></div>
+        <div id="pdf-warning" class="banner banner-warn hidden"></div>
+        <div id="pdf-range-box" class="control-group hidden" style="margin-top:0.75rem;">
+          <label class="toggle-row">
+            <input id="use-page-range" type="checkbox" />
+            <span id="page-range-label">Επιλογή εύρους σελίδων</span>
+          </label>
+          <div id="page-range-inputs" class="two-col hidden">
+            <div>
+              <label class="field-label" for="start-page">Από σελίδα</label>
+              <input id="start-page" type="number" min="1" value="1" />
+            </div>
+            <div>
+              <label class="field-label" for="end-page">Έως σελίδα</label>
+              <input id="end-page" type="number" min="1" value="20" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Multiple images upload -->
+      <div id="panel-images" class="hidden">
+        <label class="field-label" for="input-images">Επιλέξτε μία ή περισσότερες εικόνες σελίδων</label>
+        <div class="dropzone" id="dropzone-images">
+          <span class="upload-chip">🖼️ Επιλογή εικόνων</span>
+          <span class="caption">JPG, PNG, WEBP — διαβάζονται με τη σειρά επιλογής</span>
+          <input id="input-images" type="file" accept="image/*" multiple />
+        </div>
+        <div id="images-status" class="banner banner-success hidden"></div>
+      </div>
+
+      <!-- Mobile camera capture -->
+      <div id="panel-camera" class="hidden">
+        <label class="field-label" for="input-camera">Φωτογραφίστε μία ή περισσότερες σελίδες στη σειρά</label>
+        <div class="dropzone" id="dropzone-camera">
+          <span class="upload-chip">📷 Άνοιγμα κάμερας / Προσθήκη σελίδας</span>
+          <span class="caption">Φωτογραφίστε καθαρά σε καλό φωτισμό. Μπορείτε να προσθέσετε πολλές σελίδες.</span>
+          <input id="input-camera" type="file" accept="image/*" capture="environment" />
+        </div>
+        <div id="camera-queue" class="camera-queue hidden"></div>
+        <button id="clear-camera-btn" type="button" class="btn btn-secondary hidden" style="margin-top:0.6rem;min-height:2.6rem;font-size:0.9rem;">
+          🗑️ Καθαρισμός φωτογραφημένων σελίδων
+        </button>
+      </div>
+
+      <h2 class="section-title">🎛️ Βασικές ρυθμίσεις</h2>
+
+      <div class="control-group">
+        <label class="toggle-row">
+          <input id="auto-translate" type="checkbox" checked />
+          <span>Αυτόματη μετάφραση στα ελληνικά (αν δεν είναι ήδη ελληνικά)</span>
+        </label>
+      </div>
+
+      <div class="control-group">
+        <label class="field-label" for="voice-select">Ελληνική φωνή</label>
+        <select id="voice-select">
+          <option value="el-GR-AthinaNeural">Αθηνά (Γυναικεία - Φυσική)</option>
+          <option value="el-GR-NestorasNeural">Νέστορας (Ανδρική - Φυσική)</option>
+          <option value="piper:el_GR-joy-medium">Joy (Γυναικεία 22 kHz - Offline, χωρίς όρια)</option>
+        </select>
+      </div>
+
+      <div class="control-group">
+        <div class="range-header">
+          <label class="field-label" for="rate-slider" style="margin:0;">Ταχύτητα ομιλίας</label>
+          <span id="rate-value" class="range-badge">+0%</span>
+        </div>
+        <input id="rate-slider" type="range" min="-50" max="50" step="5" value="0" />
+      </div>
+
+      <details class="glass-expander">
+        <summary>⚙️ Προχωρημένες ρυθμίσεις (OCR, Μετάφραση, Ήχος)</summary>
+        <div class="expander-body">
+          <div class="control-group">
+            <label class="field-label" for="ocr-lang">Γλώσσα OCR (για εικόνες &amp; σκαναρισμένα PDF)</label>
+            <select id="ocr-lang">
+              <option value="eng+ell">Αγγλικά + Ελληνικά (Προεπιλογή)</option>
+              <option value="eng">Αγγλικά (eng)</option>
+              <option value="ell">Ελληνικά (ell)</option>
+            </select>
+          </div>
+          <div class="control-group">
+            <label class="field-label" for="ocr-dpi">Ανάλυση OCR (DPI για σκαναρισμένα PDF)</label>
+            <select id="ocr-dpi">
+              <option value="200">200 DPI (Πιο γρήγορο)</option>
+              <option value="220" selected>220 DPI (Ισορροπημένο)</option>
+              <option value="250">250 DPI (Για μικρά γράμματα)</option>
+            </select>
+          </div>
+          <div class="control-group">
+            <label class="field-label" for="translation-provider">Μηχανή μετάφρασης</label>
+            <select id="translation-provider">
+              <option value="google">Google Translate (Δωρεάν - Χωρίς API key)</option>
+            </select>
+          </div>
+          <div class="control-group">
+            <div class="range-header">
+              <label class="field-label" for="chunk-size" style="margin:0;">Μέγεθος τμήματος ήχου (χαρακτήρες)</label>
+              <span id="chunk-size-val" class="range-badge">2500</span>
+            </div>
+            <input id="chunk-size" type="range" min="2000" max="3500" step="250" value="2500" />
+          </div>
+          <div class="control-group">
+            <div class="range-header">
+              <label class="field-label" for="concurrency" style="margin:0;">Παράλληλες ροές ήχου</label>
+              <span id="concurrency-val" class="range-badge">5</span>
+            </div>
+            <input id="concurrency" type="range" min="1" max="5" step="1" value="5" />
+          </div>
+          <div class="control-group">
+            <label class="field-label" for="output-mode">Μορφή αρχείου εξόδου</label>
+            <select id="output-mode">
+              <option value="single">Ενιαίο MP3 (Προεπιλογή)</option>
+              <option value="zip">Διαχωρισμός σε μέρη / κεφάλαια (.zip)</option>
+            </select>
+          </div>
+          <div id="chunks-per-part-group" class="control-group hidden">
+            <div class="range-header">
+              <label class="field-label" for="chunks-per-part" style="margin:0;">Τμήματα κειμένου ανά αρχείο MP3</label>
+              <span id="chunks-per-part-val" class="range-badge">10</span>
+            </div>
+            <input id="chunks-per-part" type="range" min="2" max="20" step="1" value="10" />
+          </div>
+        </div>
+      </details>
+
+      <button id="convert-btn" type="button" class="btn btn-primary" disabled>
+        🎧 Μετατροπή σε Ελληνικό MP3
+      </button>
+      <p id="convert-hint" class="caption">⬆️ Επιλέξτε αρχείο ή φωτογραφίστε μια σελίδα για να ξεκινήσετε.</p>
+    </section>
+
+    <!-- Completed result panel -->
+    <section id="result-section" class="result-panel hidden" aria-live="polite">
+      <h2 class="section-title" style="margin-top:0;">✅ Ο ελληνικός ήχος είναι έτοιμος!</h2>
+      <div id="zip-info" class="banner banner-info hidden"></div>
+      <audio id="audio-player" controls preload="metadata"></audio>
+      <div class="btn-stack">
+        <a id="download-audio-btn" class="btn btn-primary" href="#" download>⬇️ Λήψη MP3</a>
+        <a id="download-text-btn" class="btn btn-secondary" href="#" download>📄 Λήψη ελληνικού κειμένου (.txt)</a>
+      </div>
+      <ul id="stats-list" class="stats-list"></ul>
+      <details id="warnings-box" class="glass-expander hidden">
+        <summary id="warnings-summary">⚠️ Προειδοποιήσεις</summary>
+        <div id="warnings-body" class="expander-body"></div>
+      </details>
+      <details class="glass-expander">
+        <summary>👁️ Προεπισκόπηση τελικού ελληνικού κειμένου</summary>
+        <div class="expander-body">
+          <p id="preview-caption" class="caption" style="margin-bottom:0.45rem;"></p>
+          <textarea id="preview-text" rows="10" readonly aria-label="Ελληνικό κείμενο"></textarea>
+        </div>
+      </details>
+    </section>
+
+    <!-- Private per-user recent jobs -->
+    <details id="recent-jobs-box" class="glass-expander hidden">
+      <summary id="recent-jobs-summary">🕒 Οι εργασίες μου</summary>
+      <div class="expander-body">
+        <p class="caption" style="margin-top:0;">Εμφανίζονται αποκλειστικά οι δικές σου εργασίες από αυτή τη συσκευή (διαγράφονται αυτόματα μετά από 2 ώρες).</p>
+        <div id="recent-jobs-list"></div>
+      </div>
+    </details>
+  </main>
+
+  <script>
+    (() => {
+      const MY_JOBS_KEY = "pdf2mp3_my_jobs_v1";
+      const IMAGE_EXTS = new Set([".jpg", ".jpeg", ".png", ".webp"]);
+
+      const state = {
+        mode: "doc",
+        docFile: null,
+        pdfMeta: null,
+        imageFiles: [],
+        cameraFiles: [],
+        serverOcr: false,
+        activeJobId: null,
+        pollTimer: null,
+        autoplayedJobs: new Set(),
+        wakeLock: null,
+        busyLocalOcr: false,
+      };
+
+      const $ = (id) => document.getElementById(id);
+
+      function formatSize(bytes) {
+        if (bytes >= 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+        return Math.max(1, Math.floor(bytes / 1024)) + " KB";
+      }
+
+      function formatElapsed(sec) {
+        const s = Math.max(0, Math.floor(sec || 0));
+        const m = Math.floor(s / 60);
+        const r = s % 60;
+        return m > 0 ? `${m}λ ${String(r).padStart(2, "0")}δ` : `${r}δ`;
+      }
+
+      function fileExt(name) {
+        const i = (name || "").lastIndexOf(".");
+        return i >= 0 ? name.slice(i).toLowerCase() : "";
+      }
+
+      function showError(msg) {
+        const el = $("error-banner");
+        if (!msg) { el.classList.add("hidden"); el.textContent = ""; return; }
+        el.textContent = "❌ " + msg;
+        el.classList.remove("hidden");
+      }
+
+      function getMyJobIds() {
+        try {
+          const parsed = JSON.parse(localStorage.getItem(MY_JOBS_KEY) || "[]");
+          return Array.isArray(parsed) ? parsed.filter((x) => typeof x === "string" && x.length >= 8) : [];
+        } catch { return []; }
+      }
+
+      function saveMyJobId(jobId) {
+        if (!jobId) return;
+        const list = getMyJobIds().filter((id) => id !== jobId);
+        list.unshift(jobId);
+        try { localStorage.setItem(MY_JOBS_KEY, JSON.stringify(list.slice(0, 10))); } catch {}
+      }
+
+      function setUrlJob(jobId) {
+        try {
+          const url = new URL(window.location.href);
+          if (jobId) url.searchParams.set("job", jobId);
+          else url.searchParams.delete("job");
+          window.history.replaceState({}, "", url.toString());
+        } catch {}
+      }
+
+      async function requestWakeLock() {
+        try {
+          if ("wakeLock" in navigator && document.visibilityState === "visible" && !state.wakeLock) {
+            state.wakeLock = await navigator.wakeLock.request("screen");
+            state.wakeLock.addEventListener("release", () => { state.wakeLock = null; });
+          }
+        } catch {}
+      }
+
+      function releaseWakeLock() {
+        try { if (state.wakeLock) { state.wakeLock.release(); state.wakeLock = null; } } catch {}
+      }
+
+      function updateConvertButton() {
+        const hasInput =
+          state.mode === "doc" ? Boolean(state.docFile) :
+          state.mode === "images" ? state.imageFiles.length > 0 :
+          state.cameraFiles.length > 0;
+        $("convert-btn").disabled = !hasInput || state.busyLocalOcr;
+        $("convert-hint").classList.toggle("hidden", hasInput);
+      }
+
+      // Mode switching
+      document.querySelectorAll(".mode-pill").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.mode = btn.dataset.mode;
+          document.querySelectorAll(".mode-pill").forEach((b) =>
+            b.setAttribute("aria-pressed", String(b === btn))
+          );
+          $("panel-doc").classList.toggle("hidden", state.mode !== "doc");
+          $("panel-images").classList.toggle("hidden", state.mode !== "images");
+          $("panel-camera").classList.toggle("hidden", state.mode !== "camera");
+          showError("");
+          updateConvertButton();
+        });
+      });
+
+      // Range sliders
+      $("rate-slider").addEventListener("input", (e) => {
+        const v = Number(e.target.value);
+        $("rate-value").textContent = (v >= 0 ? "+" : "") + v + "%";
+      });
+      $("chunk-size").addEventListener("input", (e) => { $("chunk-size-val").textContent = e.target.value; });
+      $("concurrency").addEventListener("input", (e) => { $("concurrency-val").textContent = e.target.value; });
+      $("chunks-per-part").addEventListener("input", (e) => { $("chunks-per-part-val").textContent = e.target.value; });
+      $("output-mode").addEventListener("change", (e) => {
+        $("chunks-per-part-group").classList.toggle("hidden", e.target.value !== "zip");
+      });
+      $("use-page-range").addEventListener("change", (e) => {
+        $("page-range-inputs").classList.toggle("hidden", !e.target.checked);
+      });
+      $("start-page").addEventListener("change", () => {
+        const s = Number($("start-page").value) || 1;
+        const eEl = $("end-page");
+        eEl.min = String(s);
+        if (Number(eEl.value) < s) eEl.value = String(s);
+      });
+
+      // Document input + instant PDF inspection
+      async function handleDocFile(file) {
+        showError("");
+        state.docFile = file || null;
+        state.pdfMeta = null;
+        $("pdf-warning").classList.add("hidden");
+        $("pdf-range-box").classList.add("hidden");
+        $("use-page-range").checked = false;
+        $("page-range-inputs").classList.add("hidden");
+
+        if (!file) {
+          $("doc-status").classList.add("hidden");
+          updateConvertButton();
+          return;
+        }
+        $("doc-status").innerHTML = `✅ Φορτώθηκε: <strong>${escapeHtml(file.name)}</strong> (${formatSize(file.size)})`;
+        $("doc-status").classList.remove("hidden");
+        updateConvertButton();
+
+        if (fileExt(file.name) === ".pdf" || (file.type || "").toLowerCase() === "application/pdf") {
+          try {
+            const fd = new FormData();
+            fd.append("file", file);
+            const res = await fetch("/api/inspect-pdf", { method: "POST", body: fd });
+            if (res.ok) {
+              const meta = await res.json();
+              state.pdfMeta = meta;
+              if (meta.page_count > 1) {
+                $("page-range-label").textContent = `Επιλογή εύρους σελίδων (σύνολο: ${meta.page_count} σελίδες)`;
+                $("start-page").max = String(meta.page_count);
+                $("start-page").value = "1";
+                $("end-page").max = String(meta.page_count);
+                $("end-page").value = String(Math.min(meta.page_count, 20));
+                $("pdf-range-box").classList.remove("hidden");
+                if (meta.likely_scanned && meta.page_count >= (meta.large_scanned_warning || 25)) {
+                  $("pdf-warning").innerHTML = `📄 Το PDF έχει <strong>${meta.page_count} σελίδες</strong> και φαίνεται να περιέχει σκαναρισμένες σελίδες. Προτείνεται επεξεργασία σε μικρότερες παρτίδες (π.χ. 15–25 σελίδες τη φορά).`;
+                  $("pdf-warning").classList.remove("hidden");
+                }
+              }
+            }
+          } catch {}
+        }
+      }
+
+      $("input-doc").addEventListener("change", (e) => handleDocFile(e.target.files[0]));
+
+      // Drag & drop support
+      const dzDoc = $("dropzone-doc");
+      dzDoc.addEventListener("dragover", (e) => { e.preventDefault(); dzDoc.classList.add("dragover"); });
+      dzDoc.addEventListener("dragleave", () => dzDoc.classList.remove("dragover"));
+      dzDoc.addEventListener("drop", (e) => {
+        e.preventDefault();
+        dzDoc.classList.remove("dragover");
+        if (e.dataTransfer.files && e.dataTransfer.files[0]) handleDocFile(e.dataTransfer.files[0]);
+      });
+
+      // Multiple images input
+      $("input-images").addEventListener("change", (e) => {
+        showError("");
+        state.imageFiles = Array.from(e.target.files || []);
+        if (state.imageFiles.length > 0) {
+          const names = state.imageFiles.slice(0, 5).map((f) => escapeHtml(f.name)).join(", ");
+          const more = state.imageFiles.length > 5 ? "..." : "";
+          $("images-status").innerHTML = `✅ Φορτώθηκαν <strong>${state.imageFiles.length} εικόνες</strong>: ${names}${more}`;
+          $("images-status").classList.remove("hidden");
+        } else {
+          $("images-status").classList.add("hidden");
+        }
+        updateConvertButton();
+      });
+
+      // Camera queue
+      function renderCameraQueue() {
+        const box = $("camera-queue");
+        box.innerHTML = "";
+        if (state.cameraFiles.length === 0) {
+          box.classList.add("hidden");
+          $("clear-camera-btn").classList.add("hidden");
+          updateConvertButton();
+          return;
+        }
+        state.cameraFiles.forEach((file, idx) => {
+          const wrap = document.createElement("div");
+          wrap.className = "cam-thumb";
+          const img = document.createElement("img");
+          img.src = URL.createObjectURL(file);
+          img.alt = `Σελίδα ${idx + 1}`;
+          img.onload = () => URL.revokeObjectURL(img.src);
+          const rm = document.createElement("button");
+          rm.type = "button";
+          rm.textContent = "✕";
+          rm.setAttribute("aria-label", `Αφαίρεση σελίδας ${idx + 1}`);
+          rm.addEventListener("click", () => {
+            state.cameraFiles.splice(idx, 1);
+            renderCameraQueue();
+          });
+          wrap.appendChild(img);
+          wrap.appendChild(rm);
+          box.appendChild(wrap);
+        });
+        box.classList.remove("hidden");
+        $("clear-camera-btn").classList.remove("hidden");
+        updateConvertButton();
+      }
+
+      $("input-camera").addEventListener("change", (e) => {
+        showError("");
+        const files = Array.from(e.target.files || []);
+        for (const f of files) state.cameraFiles.push(f);
+        e.target.value = "";
+        renderCameraQueue();
+      });
+      $("clear-camera-btn").addEventListener("click", () => {
+        state.cameraFiles = [];
+        renderCameraQueue();
+      });
+
+      function escapeHtml(s) {
+        return String(s || "").replace(/[&<>"']/g, (ch) => ({
+          "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+        })[ch]);
+      }
+
+      // Lazy CDN script loader (0 KB until OCR is actually needed on client)
+      const loadedScripts = {};
+      function loadScript(src) {
+        if (loadedScripts[src]) return loadedScripts[src];
+        loadedScripts[src] = new Promise((resolve, reject) => {
+          const s = document.createElement("script");
+          s.src = src;
+          s.async = true;
+          s.onload = resolve;
+          s.onerror = () => reject(new Error("Αδυναμία φόρτωσης μονάδας OCR."));
+          document.head.appendChild(s);
+        });
+        return loadedScripts[src];
+      }
+
+      function setProgress(pct, label, showBgNote = true) {
+        $("progress-section").classList.remove("hidden");
+        $("progress-label").textContent = label;
+        $("progress-fill").style.width = `${Math.max(0, Math.min(100, Math.round(pct)))}%`;
+        $("progress-note").classList.toggle("hidden", !showBgNote);
+      }
+
+      async function runClientOcrOnImages(files, ocrLang) {
+        setProgress(4, "1/4 • Φόρτωση μηχανής OCR (ελληνικά & αγγλικά)...", false);
+        await loadScript("https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js");
+        const langArg = ocrLang || "eng+ell";
+        const worker = await window.Tesseract.createWorker(langArg);
+        const parts = [];
+        try {
+          for (let i = 0; i < files.length; i++) {
+            const pctBase = 6 + (i / files.length) * 18;
+            setProgress(pctBase, `1/4 • OCR εικόνας ${i + 1}/${files.length}: ${files[i].name}...`, false);
+            const { data } = await worker.recognize(files[i]);
+            if (data && data.text && data.text.trim()) {
+              parts.push(data.text.trim());
+            }
+          }
+        } finally {
+          await worker.terminate();
+        }
+        return parts.join("\n\n");
+      }
+
+      async function runClientOcrOnScannedPdf(file, ocrLang, startPage, endPage) {
+        setProgress(4, "1/4 • Φόρτωση αναγνώστη PDF & OCR...", false);
+        await Promise.all([
+          loadScript("https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"),
+          loadScript("https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"),
+        ]);
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+          "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js";
+        const buf = await file.arrayBuffer();
+        const pdf = await window.pdfjsLib.getDocument({ data: buf }).promise;
+        const from = Math.max(1, Math.min(startPage || 1, pdf.numPages));
+        const to = Math.max(from, Math.min(endPage || pdf.numPages, pdf.numPages));
+        const total = to - from + 1;
+        let worker = null;
+        const parts = [];
+        const canvas = document.createElement("canvas");
+        const ctx = canvas.getContext("2d");
+
+        try {
+          for (let p = from; p <= to; p++) {
+            const idx = p - from;
+            setProgress(6 + (idx / total) * 18, `1/4 • Επεξεργασία σελίδας ${p}/${to}...`, false);
+            const page = await pdf.getPage(p);
+            const tc = await page.getTextContent();
+            const nativeText = tc.items.map((it) => it.str || "").join(" ").trim();
+            const usefulLen = nativeText.replace(/\s+/g, "").length;
+            if (usefulLen >= 50) {
+              parts.push(nativeText);
+            } else {
+              if (!worker) {
+                setProgress(6 + (idx / total) * 18, `1/4 • Εκκίνηση OCR για σκαναρισμένη σελίδα ${p}...`, false);
+                worker = await window.Tesseract.createWorker(ocrLang || "eng+ell");
+              }
+              const vp = page.getViewport({ scale: 1.8 });
+              canvas.width = Math.floor(vp.width);
+              canvas.height = Math.floor(vp.height);
+              await page.render({ canvasContext: ctx, viewport: vp }).promise;
+              const { data } = await worker.recognize(canvas);
+              if (data && data.text && data.text.trim()) parts.push(data.text.trim());
+            }
+          }
+        } finally {
+          if (worker) await worker.terminate();
+          canvas.width = 0;
+          canvas.height = 0;
+        }
+        return parts.join("\n\n");
+      }
+
+      // Submit job
+      $("convert-btn").addEventListener("click", async () => {
+        showError("");
+        $("result-section").classList.add("hidden");
+        const ocrLang = $("ocr-lang").value;
+        const useRange = $("use-page-range").checked;
+        const startPage = useRange ? Number($("start-page").value) || 1 : null;
+        const endPage = useRange ? Number($("end-page").value) || null : null;
+
+        const fd = new FormData();
+        fd.append("input_mode", state.mode);
+        fd.append("ocr_lang", ocrLang);
+        fd.append("ocr_dpi", $("ocr-dpi").value);
+        fd.append("auto_translate", String($("auto-translate").checked));
+        fd.append("translation_provider", $("translation-provider").value);
+        fd.append("voice", $("voice-select").value);
+        fd.append("rate_percent", $("rate-slider").value);
+        fd.append("tts_chunk_size", $("chunk-size").value);
+        fd.append("max_concurrency", $("concurrency").value);
+        fd.append("split_into_parts", String($("output-mode").value === "zip"));
+        fd.append("chunks_per_part", $("chunks-per-part").value);
+        if (startPage) fd.append("start_page", String(startPage));
+        if (endPage) fd.append("end_page", String(endPage));
+
+        try {
+          state.busyLocalOcr = true;
+          updateConvertButton();
+          requestWakeLock();
+
+          const needsClientOcrImages =
+            !state.serverOcr && (
+              state.mode === "images" ||
+              state.mode === "camera" ||
+              (state.mode === "doc" && state.docFile && IMAGE_EXTS.has(fileExt(state.docFile.name)))
+            );
+          const needsClientOcrPdf =
+            !state.serverOcr &&
+            state.mode === "doc" &&
+            state.docFile &&
+            state.pdfMeta &&
+            state.pdfMeta.likely_scanned;
+
+          if (needsClientOcrImages) {
+            const imgs =
+              state.mode === "images" ? state.imageFiles :
+              state.mode === "camera" ? state.cameraFiles :
+              [state.docFile];
+            const ocrText = await runClientOcrOnImages(imgs, ocrLang);
+            if (!ocrText.trim()) {
+              throw new Error("Δεν εντοπίστηκε αναγνώσιμο κείμενο στις εικόνες. Δοκιμάστε πιο καθαρή φωτογραφία.");
+            }
+            fd.append("ocr_text", ocrText);
+            fd.append("ocr_title", imgs[0] ? imgs[0].name : "fotografia_selidas");
+          } else if (needsClientOcrPdf) {
+            const ocrText = await runClientOcrOnScannedPdf(state.docFile, ocrLang, startPage, endPage);
+            if (!ocrText.trim()) {
+              throw new Error("Δεν εντοπίστηκε αναγνώσιμο κείμενο στο σκαναρισμένο PDF.");
+            }
+            fd.append("ocr_text", ocrText);
+            fd.append("ocr_title", state.docFile.name);
+          } else {
+            setProgress(5, "⏳ Αποστολή αρχείου στον server...", true);
+            const list =
+              state.mode === "doc" ? [state.docFile] :
+              state.mode === "images" ? state.imageFiles :
+              state.cameraFiles;
+            for (const f of list) {
+              if (f) fd.append("files", f, f.name || "page.jpg");
+            }
+          }
+
+          const res = await fetch("/api/jobs", { method: "POST", body: fd });
+          const payload = await res.json();
+          if (!res.ok) {
+            throw new Error(payload.detail || "Αποτυχία έναρξης μετατροπής.");
+          }
+          state.busyLocalOcr = false;
+          startTrackingJob(payload.job_id);
+        } catch (err) {
+          state.busyLocalOcr = false;
+          $("progress-section").classList.add("hidden");
+          releaseWakeLock();
+          updateConvertButton();
+          showError(err && err.message ? err.message : "Προέκυψε απρόσμενο σφάλμα.");
+        }
+      });
+
+      function startTrackingJob(jobId) {
+        if (!jobId) return;
+        state.activeJobId = jobId;
+        saveMyJobId(jobId);
+        setUrlJob(jobId);
+        if (state.pollTimer) clearInterval(state.pollTimer);
+        pollJob(jobId);
+        state.pollTimer = setInterval(() => pollJob(jobId), 1500);
+        refreshRecentJobs();
+      }
+
+      async function pollJob(jobId) {
+        try {
+          const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`);
+          if (!res.ok) {
+            clearInterval(state.pollTimer);
+            state.pollTimer = null;
+            $("progress-section").classList.add("hidden");
+            $("form-section").classList.remove("hidden");
+            releaseWakeLock();
+            return;
+          }
+          const { job } = await res.json();
+          if (!job) return;
+
+          if (job.status === "queued" || job.status === "running") {
+            $("form-section").classList.add("hidden");
+            $("result-section").classList.add("hidden");
+            setProgress(job.progress, `⏳ ${job.phase_label} (${job.progress}% • ${formatElapsed(job.elapsed_seconds)})`, true);
+            requestWakeLock();
+            return;
+          }
+
+          clearInterval(state.pollTimer);
+          state.pollTimer = null;
+          $("progress-section").classList.add("hidden");
+          $("form-section").classList.remove("hidden");
+          releaseWakeLock();
+          updateConvertButton();
+          refreshRecentJobs();
+
+          if (job.status === "failed") {
+            showError(job.error || "Αποτυχία επεξεργασίας.");
+            return;
+          }
+
+          if (job.status === "completed") {
+            renderResult(job);
+          }
+        } catch {}
+      }
+
+      function renderResult(job) {
+        showError("");
+        $("result-section").classList.remove("hidden");
+
+        const audioUrl = `/api/jobs/${encodeURIComponent(job.job_id)}/audio`;
+        const dlAudioUrl = `${audioUrl}?download=1`;
+        const dlTextUrl = `/api/jobs/${encodeURIComponent(job.job_id)}/text`;
+
+        const player = $("audio-player");
+        if (job.is_zip) {
+          player.classList.add("hidden");
+          player.removeAttribute("src");
+          $("zip-info").innerHTML = `📦 Ο ήχος χωρίστηκε σε <strong>${job.part_count} μέρη MP3</strong> μέσα σε ένα αρχείο <code>.zip</code>.`;
+          $("zip-info").classList.remove("hidden");
+          $("download-audio-btn").textContent = `⬇️ Λήψη ZIP (${job.part_count} μέρη MP3)`;
+        } else {
+          $("zip-info").classList.add("hidden");
+          player.classList.remove("hidden");
+          player.src = audioUrl;
+          if (!state.autoplayedJobs.has(job.job_id)) {
+            state.autoplayedJobs.add(job.job_id);
+            player.play().catch(() => {});
+          }
+          $("download-audio-btn").textContent = "⬇️ Λήψη MP3";
+        }
+
+        $("download-audio-btn").href = dlAudioUrl;
+        $("download-audio-btn").download = job.output_filename || "audio.mp3";
+        $("download-text-btn").href = dlTextUrl;
+        $("download-text-btn").download = job.text_filename || "text_el.txt";
+
+        let transLine = "";
+        if (job.was_translated) {
+          transLine = `Μεταφράστηκε από <strong>${escapeHtml(job.detected_language_label)}</strong> σε <strong>Ελληνικά</strong>`;
+        } else if (job.detected_language === "el") {
+          transLine = "Το κείμενο ήταν ήδη στα <strong>Ελληνικά</strong> — η μετάφραση παρακάμφθηκε.";
+        } else {
+          transLine = `Γλώσσα: <strong>${escapeHtml(job.detected_language_label)}</strong> (χωρίς μετάφραση).`;
+        }
+
+        const engines = [];
+        if (job.edge_tts_chunks) engines.push(`Αθηνά/Νέστορας: <strong>${job.edge_tts_chunks}</strong>`);
+        if (job.gtts_chunks) engines.push(`gTTS: <strong>${job.gtts_chunks}</strong>`);
+        if (job.piper_chunks) engines.push(`Joy 22 kHz: <strong>${job.piper_chunks}</strong>`);
+
+        $("stats-list").innerHTML = `
+          <li><strong>Εξαγωγή:</strong> ${job.processed_pages} σελίδες/εικόνες (κείμενο: ${job.native_pages}, OCR: ${job.ocr_pages})</li>
+          <li><strong>Γλώσσα:</strong> ${transLine}</li>
+          <li><strong>Χαρακτήρες τελικού κειμένου:</strong> ${Number(job.text_char_count || 0).toLocaleString("el-GR")}</li>
+          <li><strong>Τμήματα ήχου:</strong> ${engines.join(", ") || "0"} (σύνολο: ${job.total_tts_chunks})</li>
+        `;
+
+        if (job.warnings && job.warnings.length > 0) {
+          $("warnings-summary").textContent = `⚠️ Προειδοποιήσεις (${job.warnings.length})`;
+          $("warnings-body").innerHTML = job.warnings
+            .map((w) => `<div class="banner banner-warn">${escapeHtml(w)}</div>`)
+            .join("");
+          $("warnings-box").classList.remove("hidden");
+        } else {
+          $("warnings-box").classList.add("hidden");
+        }
+
+        const preview = job.text_preview || "";
+        $("preview-text").value = preview;
+        if ((job.text_char_count || 0) > preview.length) {
+          $("preview-caption").textContent =
+            `Εμφανίζονται οι πρώτοι ${preview.length.toLocaleString("el-GR")} από τους ${job.text_char_count.toLocaleString("el-GR")} χαρακτήρες. Κατεβάστε το .txt για το πλήρες κείμενο.`;
+        } else {
+          $("preview-caption").textContent = "";
+        }
+      }
+
+      async function refreshRecentJobs() {
+        const ids = getMyJobIds();
+        if (ids.length === 0) {
+          $("recent-jobs-box").classList.add("hidden");
+          return;
+        }
+        try {
+          const res = await fetch("/api/jobs/mine", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ job_ids: ids }),
+          });
+          if (!res.ok) return;
+          const { jobs } = await res.json();
+          if (!jobs || jobs.length === 0) {
+            $("recent-jobs-box").classList.add("hidden");
+            return;
+          }
+          $("recent-jobs-summary").textContent = `🕒 Οι εργασίες μου (${jobs.length})`;
+          const list = $("recent-jobs-list");
+          list.innerHTML = "";
+          const icons = { queued: "⏳", running: "⚙️", completed: "✅", failed: "❌" };
+          for (const j of jobs) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "btn btn-secondary job-item-btn";
+            const isCurrent = j.job_id === state.activeJobId;
+            btn.disabled = isCurrent;
+            btn.textContent = `${isCurrent ? "📌 " : ""}${icons[j.status] || "•"} ${j.title} — ${j.progress}% (${formatElapsed(j.elapsed_seconds)})`;
+            btn.addEventListener("click", () => startTrackingJob(j.job_id));
+            list.appendChild(btn);
+          }
+          $("recent-jobs-box").classList.remove("hidden");
+        } catch {}
+      }
+
+      async function init() {
+        try {
+          const res = await fetch("/api/capabilities");
+          if (res.ok) {
+            const cap = await res.json();
+            state.serverOcr = Boolean(cap.server_ocr);
+            if (!cap.ffmpeg_ok) {
+              $("env-warning").textContent = "⚠️ " + (cap.ffmpeg_message || "Λείπει το ffmpeg.");
+              $("env-warning").classList.remove("hidden");
+            }
+            if (cap.providers && cap.providers.length > 0) {
+              const sel = $("translation-provider");
+              sel.innerHTML = cap.providers
+                .map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.label)}</option>`)
+                .join("");
+            }
+          }
+        } catch {}
+
+        const params = new URLSearchParams(window.location.search);
+        const queryJob = (params.get("job") || "").trim();
+        if (queryJob) {
+          startTrackingJob(queryJob);
+        } else {
+          refreshRecentJobs();
+        }
+
+        if ("serviceWorker" in navigator) {
+          window.addEventListener("load", () => {
+            navigator.serviceWorker.register("/sw.js").catch(() => {});
+          });
+        }
+      }
+
+      init();
+    })();
+  </script>
+</body>
+</html>

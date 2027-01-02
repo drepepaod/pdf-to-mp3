@@ -59,9 +59,25 @@ class TTSResult:
     warnings: list[str] = field(default_factory=list)
 
 
+def _resolve_ffmpeg_bin() -> str | None:
+    """Locate system ffmpeg on PATH, falling back to bundled imageio-ffmpeg if available."""
+    system_bin = shutil.which("ffmpeg")
+    if system_bin:
+        return system_bin
+    try:
+        import imageio_ffmpeg  # type: ignore[import-not-found]
+
+        bundled = imageio_ffmpeg.get_ffmpeg_exe()
+        if bundled and Path(bundled).exists():
+            return str(bundled)
+    except Exception:
+        pass
+    return None
+
+
 def check_ffmpeg_available() -> tuple[bool, str]:
-    """Verify ffmpeg is available on PATH."""
-    if shutil.which("ffmpeg") is None:
+    """Verify ffmpeg is available on PATH or via imageio-ffmpeg."""
+    if _resolve_ffmpeg_bin() is None:
         return False, "Δεν βρέθηκε το ffmpeg στο σύστημα για την ένωση των MP3."
     return True, "Το ffmpeg είναι διαθέσιμο."
 
@@ -176,7 +192,7 @@ def _synthesize_chunk_piper_sync(
     output_path: Path,
     rate_percent: int = 0,
 ) -> None:
-    ffmpeg_bin = shutil.which("ffmpeg")
+    ffmpeg_bin = _resolve_ffmpeg_bin()
     if ffmpeg_bin is None:
         raise RuntimeError("Δεν βρέθηκε το ffmpeg για την κωδικοποίηση ήχου Joy.")
 
@@ -375,7 +391,7 @@ def merge_mp3_files(
     if not mp3_paths:
         raise ValueError("Δεν υπάρχουν τμήματα MP3 προς ένωση.")
 
-    ffmpeg_bin = shutil.which("ffmpeg")
+    ffmpeg_bin = _resolve_ffmpeg_bin()
     if ffmpeg_bin is None:
         raise RuntimeError(
             "Δεν βρέθηκε το ffmpeg. Εγκαταστήστε το πακέτο ffmpeg για ένωση MP3."

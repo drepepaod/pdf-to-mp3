@@ -772,3 +772,75 @@ def test_app_icons_and_pwa_manifest() -> None:
         icon_file = docs_dir / icon_entry["src"].lstrip("./")
         assert icon_file.exists(), f"Missing PWA icon referenced in docs/manifest.json: {icon_file}"
 
+
+def test_fastapi_web_server_end_to_end(tmp_path: Path) -> None:
+    import time
+    from fastapi.testclient import TestClient
+
+    import web_server
+    from job_manager import BackgroundJobManager
+
+    async def fake_edge(text: str, output_path: Path, voice: str, rate_str: str) -> None:
+        _generate_real_mp3_tone(output_path, freq=440, duration=0.2)
+
+    isolated_mgr = BackgroundJobManager(base_dir=tmp_path / "web_jobs")
+    with (
+        patch.object(web_server, "_JOB_MANAGER", isolated_mgr),
+        patch("tts_engine._synthesize_chunk_edge", side_effect=fake_edge),
+    ):
+        client = TestClient(web_server.app)
+
+        # HTML shell, manifest, service worker, static icons, capabilities
+        r_home = client.get("/")
+        assert r_home.status_code == 200
+        assert "Κείμενο &amp; Εικόνα σε Ελληνικό MP3" in r_home.text
+        assert len(r_home.content) < 80_000
+
+        r_manifest = client.get("/manifest.json")
+        assert r_manifest.status_code == 200
+        assert r_manifest.json()["display"] == "standalone"
+
+        r_sw = client.get("/sw.js")
+        assert r_sw.status_code == 200
+
+        r_cap = client.get("/api/capabilities")
+        assert r_cap.status_code == 200
+        assert r_cap.json()["ffmpeg_ok"] is True
+
+        # Submit a Greek TXT conversion job
+        greek_bytes = "Καλημέρα! Αυτό είναι δοκιμαστικό κείμενο για τη γρήγορη web εφαρμογή.".encode("utf-8")
+        r_post = client.post(
+            "/api/jobs",
+            data={"input_mode": "doc", "auto_translate": "true", "voice": "el-GR-AthinaNeural"},
+            files=[("files", ("demo.txt", greek_bytes, "text/plain"))],
+        )
+        assert r_post.status_code == 200
+        job_id = r_post.json()["job_id"]
+        assert len(job_id) >= 16
+
+        # Poll until completed
+        snap = None
+        for _ in range(80):
+            r_job = client.get(f"/api/jobs/{job_id}")
+            assert r_job.status_code == 200
+            snap = r_job.json()["job"]
+            if snap["status"] in {"completed", "failed"}:
+                break
+            time.sleep(0.1)
+
+        assert snap is not None and snap["status"] == "completed", snap
+        assert snap["audio_ready"] is True
+
+        # Stream MP3 and download TXT
+        r_audio = client.get(f"/api/jobs/{job_id}/audio")
+        assert r_audio.status_code == 200
+        assert len(r_audio.content) > 500
+
+        r_txt = client.get(f"/api/jobs/{job_id}/text")
+        assert r_txt.status_code == 200
+        assert "Καλημέρα" in r_txt.text
+
+        # Private per-user listing
+        r_mine = client.post("/api/jobs/mine", json={"job_ids": [job_id]})
+        assert r_mine.status_code == 200
+        assert [j["job_id"] for j in r_mine.json()["jobs"]] == [job_id]
