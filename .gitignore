@@ -18,6 +18,7 @@ env/
 *.zip
 *.txt
 !requirements.txt
+!requirements-cloudrun.txt
 !packages.txt
 tmp/
 temp/
@@ -37,3 +38,6 @@ secrets.toml
 Thumbs.db
 .vscode/
 .idea/
+
+# Local Cloud Run vendored packages
+vendor/
